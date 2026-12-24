@@ -7,7 +7,7 @@ See `README.md` for project setup. This file covers what is easy to get wrong.
 - **Pushing to `main` deploys to production.** Only do so when explicitly asked, after checking the change on staging.
 - **Ask before changing anything in Cloudflare** (settings, variables, DNS, KV, deployments).
 - **Keep supporting every existing `/subscribe.ics` URL.** People's calendar apps are subscribed to them.
-- **Never print or commit `ICS_URL_*` values.** They are stored as secrets.
+- **Never print or commit `ICS_URL_*` values.** Anyone with one of these links can read the calendar behind it, which is one reason the site proxies them.
 
 ## Architecture
 
@@ -51,7 +51,7 @@ curl -s -H "$AUTH" "$API/deployments?env=preview&per_page=5" | jq -r '.result[] 
 curl -s -H "$AUTH" "$API/deployments/<id>/history/logs" | jq -r '.result.data[].line'
 ```
 
-Once the deployment succeeds, check the pages you changed and at least one feed, such as `/feeds/uk-manual.ics`. It should return 200 and contain `BEGIN:VCALENDAR`.
+URLs can return 404 for up to a minute after a deployment succeeds, so retry before investigating. Then check the pages you changed and at least one feed, such as `/feeds/uk-manual.ics`. It should return 200 and contain `BEGIN:VCALENDAR`.
 
 ## Logs
 
@@ -62,4 +62,6 @@ Pages does not store request logs. They can only be watched live, in the Cloudfl
 - `CLOUDFLARE_API_TOKEN` is a dummy value. The proxy swaps in a real, read-only token for requests to `api.cloudflare.com`.
 - `wrangler pages deployment tail` fails because the token is read-only, and the proxy doesn't support WebSockets anyway. Ask the user to check the dashboard's live logs.
 - The local Workers runtime can't reach the real feeds, so use a sample feed as above, or staging.
-- Don't use the `cf` CLI. Version 1.4.0 ignores the proxy.
+- For lookups, prefer `cf`, Wrangler or the REST API to the Cloudflare connector, which often prompts the user. For example: `cf pages deployments list --project-name cicalendaruk`.
+- For changes, use the connector, after the user agrees. The token can't make them.
+- `cf` is a wrapper installed by the environment's setup script, because `cf` ignores the proxy by default. If it fails with `fetch failed`, the workaround has probably stopped working, so use Wrangler or the REST API and tell the user.
