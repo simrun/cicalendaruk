@@ -5,7 +5,7 @@ export default function Page() {
     <SubscribePage
       name="Stroud & Gloucestershire"
       regionPath="/gloucestershire"
-      calendarName="CI Calendar Stroud & Gloucestershire"
+      calendarName="CI Stroud & Gloucestershire"
       icsHttpsUrl="https://cicalendar.uk/subscribe.ics?gloucestershire=all"
     />
   );

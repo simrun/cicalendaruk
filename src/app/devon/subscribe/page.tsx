@@ -5,7 +5,7 @@ export default function Page() {
     <SubscribePage
       name="Devon"
       regionPath="/devon"
-      calendarName="CI Calendar Devon"
+      calendarName="Devon & Cornwall (Southwest) Contact Improvisation"
       icsHttpsUrl="https://cicalendar.uk/subscribe.ics?devon=all"
     />
   );
