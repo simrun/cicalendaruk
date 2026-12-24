@@ -15,11 +15,19 @@ export default function Page() {
           <li className="list-['🌊']">
             <Link href={"/brighton"}>Brighton</Link>
           </li>
-          <li className="list-['🌉']">
-            <Link href={"/bristol"}>Bristol</Link>
-          </li>
           <li className="list-['🚇']">
             <Link href={"/london"}>London</Link>
+          </li>
+          <li className="list-['↙️']">
+            <Link href={"/southwest"}>The South West</Link>
+            <ul className="my-0">
+              <li className="list-['🌉']">
+                <Link href={"/bristol"}>Bristol</Link>
+              </li>
+              <li className="list-['🧀']">
+                <Link href={"/gloucestershire"}>Stroud & Gloucestershire</Link>
+              </li>
+            </ul>
           </li>
         </ul>
 

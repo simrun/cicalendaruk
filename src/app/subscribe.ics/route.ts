@@ -4,10 +4,46 @@ import { notFound } from "next/navigation";
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
 
+import { mergeIcs } from "@/lib/mergeIcs";
+
+// Regions with several feeds, which we merge ourselves. (London's feeds are
+// already merged for us, by the calendars behind ICS_URL_LONDON*.)
+const mergedRegions = new Map([
+  [
+    "southwest",
+    {
+      calendarName: "CI Calendar South West",
+      envVars: [
+        "ICS_URL_BRISTOL_MANUAL",
+        "ICS_URL_SOUTHWEST_GLOUCESTERSHIRE_MANUAL",
+      ],
+    },
+  ],
+]);
+
+const responseHeaders = {
+  // Match other ICS providers in disallowing caching. Calendars still seem
+  // to choose their own update intervals despite that.
+  // TODO: Could support If-Modified-Since/If-None-Match to save bandwidth:
+  // https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching#validation
+  "Cache-Control": "max-age=0, private, must-revalidate",
+  "Content-Type": "text/calendar; charset=utf-8",
+  "X-Content-Type-Options": "nosniff",
+};
+
 // DO NOT DROP SUPPORT FOR PREVIOUS URLS as users subscribe to these URLs.
 export async function GET(request: NextRequest): Promise<Response> {
   const searchParams = request.nextUrl.searchParams;
   let envVar;
+
+  if (searchParams.size === 1) {
+    const [[region, filter]] = searchParams;
+    const merged = mergedRegions.get(region);
+    if (merged) {
+      if (filter !== "all") notFound(); // We don't yet support more granular filtering.
+      return mergedResponse(merged.calendarName, merged.envVars);
+    }
+  }
 
   if (searchParams.size === 1 && searchParams.has("brighton")) {
     // n.b. restofuk is not currently supported for Brighton.
@@ -23,6 +59,12 @@ export async function GET(request: NextRequest): Promise<Response> {
     }
     // There is no merged feed for Bristol.
     envVar = "ICS_URL_BRISTOL_MANUAL";
+  } else if (searchParams.size === 1 && searchParams.has("gloucestershire")) {
+    if (searchParams.get("gloucestershire") !== "all") {
+      notFound(); // We don't yet support more granular filtering.
+    }
+    // There is no merged feed for Stroud & Gloucestershire.
+    envVar = "ICS_URL_SOUTHWEST_GLOUCESTERSHIRE_MANUAL";
   } else {
     const allowedParams = new Set(["london", "restofuk"]);
     for (const key of searchParams.keys()) {
@@ -63,15 +105,39 @@ export async function GET(request: NextRequest): Promise<Response> {
     next: { revalidate: 0 }, // Using this instead of the more idiomatic `cache: "no-store",` due to https://github.com/cloudflare/workerd/issues/698
   });
 
-  return new NextResponse(res.body, {
-    headers: {
-      // Match other ICS providers in disallowing caching. Calendars still seem
-      // to choose their own update intervals despite that.
-      // TODO: Could support If-Modified-Since/If-None-Match to save bandwidth:
-      // https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching#validation
-      "Cache-Control": "max-age=0, private, must-revalidate",
-      "Content-Type": "text/calendar; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
-    },
+  return new NextResponse(res.body, { headers: responseHeaders });
+}
+
+async function mergedResponse(
+  calendarName: string,
+  envVars: string[],
+): Promise<Response> {
+  const urls = envVars.flatMap((envVar) => process.env[envVar] || []);
+  if (urls.length < envVars.length) {
+    return new NextResponse("Missing environment variable", { status: 500 });
+  }
+
+  let calendars: string[];
+  try {
+    calendars = await Promise.all(urls.map(fetchCalendar));
+  } catch (e) {
+    // Fail rather than leave out a feed, since calendar apps would respond by
+    // deleting that feed's events until the next successful update. Don't log
+    // the error itself in case it includes the feed's private URL.
+    console.error(`Couldn't fetch every feed for ${calendarName}`);
+    return new NextResponse("Couldn't fetch every feed", { status: 502 });
+  }
+
+  return new NextResponse(mergeIcs(calendarName, calendars), {
+    headers: responseHeaders,
   });
+}
+
+async function fetchCalendar(url: string): Promise<string> {
+  const res = await fetch(url, { next: { revalidate: 0 } }); // See above.
+  const text = await res.text();
+  if (!res.ok || !/^END:VCALENDAR\s*$/im.test(text)) {
+    throw new Error("Upstream didn't return a complete calendar");
+  }
+  return text;
 }
