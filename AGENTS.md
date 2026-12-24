@@ -14,6 +14,7 @@ See `README.md` for project setup. This file covers what is easy to get wrong.
 - Next.js App Router on Cloudflare **Pages** (not Workers), built with `@cloudflare/next-on-pages`.
 - Pages are prerendered. The only server code is two edge routes that proxy calendar feeds: `src/app/feeds/[feed]/route.ts` and `src/app/subscribe.ics/route.ts`.
 - Each feed's upstream URL comes from an `ICS_URL_*` variable. Production and preview have separate values in Cloudflare, so a new feed needs its variable added to **both**, followed by a new deployment. A missing one returns a 500 with "Missing environment variable".
+- Next.js is deliberately newer than `@cloudflare/next-on-pages` supports (15.5.2 at most), because 15.5.2 has a remote code execution bug. The `overrides` entry in `package.json` allows this. Test feeds and pages on staging after any Next.js upgrade.
 - Wrangler is not listed in `package.json`. It is installed as a peer dependency of `@cloudflare/next-on-pages`, so run it with `npx wrangler` after `npm ci`.
 
 ## Checking a change
