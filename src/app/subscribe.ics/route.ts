@@ -10,26 +10,12 @@ import { mergeIcs } from "@/lib/mergeIcs";
 // already merged for us, by the calendars behind ICS_URL_LONDON*.)
 const mergedRegions = new Map([
   [
-    "northern",
-    {
-      calendarName: "CI Calendar Northern England",
-      envVars: [
-        "ICS_URL_NORTHERN_HEBDENBRIDGE_MANUAL",
-        "ICS_URL_NORTHERN_LEEDS_MANUAL",
-        "ICS_URL_NORTHERN_LIVERPOOL_MANUAL",
-        "ICS_URL_NORTHERN_MANCHESTER_MANUAL",
-        "ICS_URL_NORTHERN_SHEFFIELD_MANUAL",
-      ],
-    },
-  ],
-  [
     "southwest",
     {
       calendarName: "CI Calendar South West",
       envVars: [
         "ICS_URL_BRISTOL_MANUAL",
         "ICS_URL_SOUTHWEST_GLOUCESTERSHIRE_MANUAL",
-        "ICS_URL_SOUTHWEST_DEVON_MANUAL",
       ],
     },
   ],
@@ -73,12 +59,6 @@ export async function GET(request: NextRequest): Promise<Response> {
     }
     // There is no merged feed for Bristol.
     envVar = "ICS_URL_BRISTOL_MANUAL";
-  } else if (searchParams.size === 1 && searchParams.has("devon")) {
-    if (searchParams.get("devon") !== "all") {
-      notFound(); // We don't yet support more granular filtering.
-    }
-    // There is no merged feed for Devon.
-    envVar = "ICS_URL_SOUTHWEST_DEVON_MANUAL";
   } else if (searchParams.size === 1 && searchParams.has("gloucestershire")) {
     if (searchParams.get("gloucestershire") !== "all") {
       notFound(); // We don't yet support more granular filtering.

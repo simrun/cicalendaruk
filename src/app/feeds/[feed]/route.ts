@@ -14,12 +14,6 @@ const icsPathToEnvVar: Map<string, string> = new Map([
   ["markrietema.ics", "ICS_URL_MARKRIETEMA"],
   ["london-movingstillness.ics", "ICS_URL_LONDON_MOVINGSTILLNESS"],
   ["london-manual.ics", "ICS_URL_LONDON_MANUAL"],
-  ["northern-hebdenbridge-manual.ics", "ICS_URL_NORTHERN_HEBDENBRIDGE_MANUAL"],
-  ["northern-leeds-manual.ics", "ICS_URL_NORTHERN_LEEDS_MANUAL"],
-  ["northern-liverpool-manual.ics", "ICS_URL_NORTHERN_LIVERPOOL_MANUAL"],
-  ["northern-manchester-manual.ics", "ICS_URL_NORTHERN_MANCHESTER_MANUAL"],
-  ["northern-sheffield-manual.ics", "ICS_URL_NORTHERN_SHEFFIELD_MANUAL"],
-  ["southwest-devon-manual.ics", "ICS_URL_SOUTHWEST_DEVON_MANUAL"],
   [
     "southwest-gloucestershire-manual.ics",
     "ICS_URL_SOUTHWEST_GLOUCESTERSHIRE_MANUAL",

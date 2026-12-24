@@ -16,11 +16,6 @@ export default function Page() {
           color: "gold",
           textColor: "black",
         },
-        {
-          url: "/feeds/southwest-devon-manual.ics",
-          format: "ics",
-          color: "blue",
-        },
       ]}
     />
   );
