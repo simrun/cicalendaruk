@@ -6,6 +6,7 @@ export default function Page() {
       name="Bristol"
       eventSources={[
         {
+          name: "Bristol",
           url: "/feeds/bristol-manual.ics",
           format: "ics",
           color: "green",

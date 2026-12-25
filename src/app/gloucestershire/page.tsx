@@ -6,6 +6,7 @@ export default function Page() {
       name="Stroud & Gloucestershire"
       eventSources={[
         {
+          name: "Stroud & Gloucestershire",
           url: "/feeds/southwest-gloucestershire-manual.ics",
           format: "ics",
           color: "gold",

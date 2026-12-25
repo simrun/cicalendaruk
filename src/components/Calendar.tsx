@@ -1,16 +1,21 @@
 "use client";
 
-import {
-  EventContentArg,
-  EventInput,
-  EventSourceInput,
-} from "@fullcalendar/core/index.js";
+import { EventContentArg, EventInput } from "@fullcalendar/core/index.js";
 import { VerboseFormattingArg } from "@fullcalendar/core/internal.js";
 import dayGrid from "@fullcalendar/daygrid";
 import iCalendarPlugin from "@fullcalendar/icalendar";
 import FullCalendar from "@fullcalendar/react";
 import { usePathname, useRouter } from "next/navigation";
-import { ComponentProps } from "react";
+import { ComponentProps, useMemo, useState } from "react";
+
+export interface CalendarSource {
+  /** Completes the sentence "We couldn't load events from …" if it fails. */
+  name: string;
+  url: string;
+  format: "ics";
+  color: string;
+  textColor?: string;
+}
 
 const isMapUrlRegex =
   /(?:google\.com|goo\.gl)\/maps|maps\.(?:google|apple|app\.goo\.gl)/;
@@ -166,40 +171,82 @@ function dateToTitle(date: Date): string {
 export default function Calendar({
   eventSources,
   ...rest
-}: { eventSources: EventSourceInput[] } & ComponentProps<typeof FullCalendar>) {
+}: { eventSources: CalendarSource[] } & Omit<
+  ComponentProps<typeof FullCalendar>,
+  "eventSources"
+>) {
   const router = useRouter();
   const pathname = usePathname();
+  const [failedUrls, setFailedUrls] = useState<string[]>([]);
+  const failedNames = eventSources
+    .filter((source) => failedUrls.includes(source.url))
+    .map((source) => source.name);
+
+  // Memoize since FullCalendar refetches sources that change.
+  const sourcesWithFailureHandler = useMemo(
+    () =>
+      eventSources.map(({ name, ...source }) => ({
+        ...source,
+        // Called again each time the user changes month.
+        failure: () =>
+          setFailedUrls((urls) =>
+            urls.includes(source.url) ? urls : [...urls, source.url],
+          ),
+      })),
+    [eventSources],
+  );
 
   return (
-    <FullCalendar
-      plugins={[dayGrid, iCalendarPlugin]}
-      initialView="dayGridMonth"
-      firstDay={1}
-      eventSources={eventSources}
-      eventDataTransform={addEventUrl}
-      eventDisplay="block"
-      eventClassNames={classNamesForEvent}
-      displayEventTime={false}
-      height="100%"
-      headerToolbar={{
-        start: "title",
-        end: "subscribe today prev,next",
-      }}
-      customButtons={{
-        subscribe: {
-          text: "subscribe to\ncalendar",
-          click: () => router.push(`${pathname}/subscribe`),
-        },
-      }}
-      titleFormat={(arg: VerboseFormattingArg) => {
-        return dateToTitle(arg.date.marker);
-      }}
-      eventClick={(info) => {
-        // don't navigate away from calendar; open event urls in new window
-        info.jsEvent.preventDefault();
-        if (info.event.url) window.open(info.event.url, "_blank");
-      }}
-      {...rest}
-    />
+    <div className="flex h-full flex-col">
+      {/* Always present, as screen readers may only announce changes to it. */}
+      <div role="status">
+        {failedNames.length > 0 && (
+          <p className="mx-1 mb-1 rounded border border-l-4 border-red-600 bg-red-50 px-3 py-2">
+            ⚠️{" "}
+            {failedNames.length === eventSources.length ? (
+              <>Sorry, we couldn’t load any events.</>
+            ) : (
+              <>
+                <strong>Some events are missing.</strong> We couldn’t load
+                events from {new Intl.ListFormat("en-GB").format(failedNames)}.
+              </>
+            )}{" "}
+            Please try again later.
+          </p>
+        )}
+      </div>
+      <div className="min-h-0 flex-1">
+        <FullCalendar
+          plugins={[dayGrid, iCalendarPlugin]}
+          initialView="dayGridMonth"
+          firstDay={1}
+          eventSources={sourcesWithFailureHandler}
+          eventDataTransform={addEventUrl}
+          eventDisplay="block"
+          eventClassNames={classNamesForEvent}
+          displayEventTime={false}
+          height="100%"
+          headerToolbar={{
+            start: "title",
+            end: "subscribe today prev,next",
+          }}
+          customButtons={{
+            subscribe: {
+              text: "subscribe to\ncalendar",
+              click: () => router.push(`${pathname}/subscribe`),
+            },
+          }}
+          titleFormat={(arg: VerboseFormattingArg) => {
+            return dateToTitle(arg.date.marker);
+          }}
+          eventClick={(info) => {
+            // don't navigate away from calendar; open event urls in new window
+            info.jsEvent.preventDefault();
+            if (info.event.url) window.open(info.event.url, "_blank");
+          }}
+          {...rest}
+        />
+      </div>
+    </div>
   );
 }

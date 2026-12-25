@@ -6,6 +6,7 @@ export default function Page() {
       name="Brighton"
       eventSources={[
         {
+          name: "Brighton",
           url: "/feeds/brighton-movingstillness.ics",
           format: "ics",
           color: "teal",
