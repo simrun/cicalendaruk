@@ -6,11 +6,13 @@ export default function Page() {
       name="The South West"
       eventSources={[
         {
+          name: "Bristol",
           url: "/feeds/bristol-manual.ics",
           format: "ics",
           color: "green",
         },
         {
+          name: "Stroud & Gloucestershire",
           url: "/feeds/southwest-gloucestershire-manual.ics",
           format: "ics",
           color: "gold",
