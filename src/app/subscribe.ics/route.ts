@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
 
+import { fetchCalendar, upstreamErrorResponse } from "@/lib/fetchCalendar";
 import { mergeIcs } from "@/lib/mergeIcs";
 
 // Regions with several feeds, which we merge ourselves. (London's feeds are
@@ -97,15 +98,14 @@ export async function GET(request: NextRequest): Promise<Response> {
     });
   }
 
-  const res = await fetch(targetUrl, {
-    // For now, don't cache proxied ICS files server-side, though if we could
-    // stop NextJS from using stale-while-revalidate semantics (see
-    // https://nextjs.org/docs/app/building-your-application/caching#time-based-revalidation)
-    // it would be nice to do so.
-    next: { revalidate: 0 }, // Using this instead of the more idiomatic `cache: "no-store",` due to https://github.com/cloudflare/workerd/issues/698
-  });
+  let calendar: string;
+  try {
+    calendar = await fetchCalendar(targetUrl);
+  } catch (e) {
+    return upstreamErrorResponse(envVar);
+  }
 
-  return new NextResponse(res.body, { headers: responseHeaders });
+  return new NextResponse(calendar, { headers: responseHeaders });
 }
 
 async function mergedResponse(
@@ -121,23 +121,11 @@ async function mergedResponse(
   try {
     calendars = await Promise.all(urls.map(fetchCalendar));
   } catch (e) {
-    // Fail rather than leave out a feed, since calendar apps would respond by
-    // deleting that feed's events until the next successful update. Don't log
-    // the error itself in case it includes the feed's private URL.
-    console.error(`Couldn't fetch every feed for ${calendarName}`);
-    return new NextResponse("Couldn't fetch every feed", { status: 502 });
+    // Fail even if we did get some of the feeds, rather than leave any out.
+    return upstreamErrorResponse(calendarName);
   }
 
   return new NextResponse(mergeIcs(calendarName, calendars), {
     headers: responseHeaders,
   });
-}
-
-async function fetchCalendar(url: string): Promise<string> {
-  const res = await fetch(url, { next: { revalidate: 0 } }); // See above.
-  const text = await res.text();
-  if (!res.ok || !/^END:VCALENDAR\s*$/im.test(text)) {
-    throw new Error("Upstream didn't return a complete calendar");
-  }
-  return text;
 }

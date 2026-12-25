@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
 
+import { fetchCalendar, upstreamErrorResponse } from "@/lib/fetchCalendar";
+
 const icsPathToEnvVar: Map<string, string> = new Map([
   // These feeds are inputs to the calendar that we are proxying:
   ["brighton-movingstillness.ics", "ICS_URL_BRIGHTON_MOVINGSTILLNESS"],
@@ -37,21 +39,14 @@ export async function GET(
     });
   }
 
-  const res = await fetch(targetUrl, {
-    // For now, don't cache proxied ICS files server-side, so that editors see
-    // the results of their edits immediately. If we wanted to cache files for
-    // e.g. 60 seconds we could instead use `next: { revalidate: 60 },` but note
-    // that NextJS uses stale-while-revalidate semantics (see
-    // https://nextjs.org/docs/app/building-your-application/caching#time-based-revalidation)
-    // so the first request after it expires will see arbitrarily(?) stale data.
-    // (For debugging server-side caching, note that enabling "Disable cache" in
-    // Chrome DevTools bypasses this server-side cache, presumably because that
-    // causes Chrome to send `Cache-Control: no-cache` and `Pragma: no-cache`
-    // request headers.)
-    next: { revalidate: 0 }, // Using this instead of the more idiomatic `cache: "no-store",` due to https://github.com/cloudflare/workerd/issues/698
-  });
+  let calendar: string;
+  try {
+    calendar = await fetchCalendar(targetUrl);
+  } catch (e) {
+    return upstreamErrorResponse(feed);
+  }
 
-  return new NextResponse(res.body, {
+  return new NextResponse(calendar, {
     headers: {
       // Don't let browsers cache these feeds either. (If we did increase
       // max-age, you could bypass the client-side cache by enabling "Disable
