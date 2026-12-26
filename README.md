@@ -22,7 +22,7 @@ Run `npm run check` and `npm test` before pushing.
 
 The site runs on Cloudflare Workers. Pushing to the `staging` branch deploys to a staging copy, `cicalendaruk-staging`. See [AGENTS.md](AGENTS.md#staging). Production isn't set up yet.
 
-The calendar addresses are secrets, under the Worker's **Settings > Variables and Secrets**. Everything else is in `wrangler.jsonc`.
+Most settings are in `wrangler.jsonc`. The rest are described below.
 
 ### Cloudflare settings
 
@@ -33,4 +33,14 @@ Some configuration lives only in Cloudflare, not in this repo. If you change it 
   - **When incoming requests match** (custom filter expression): `http.response.content_type.media_type eq "text/calendar"`
   - **Compression options**: "Enable Brotli and Gzip compression" (`auto` in the API)
 
-  It only applies to `cicalendar.uk`, so feeds on `*.pages.dev` preview URLs are still uncompressed.
+  It only applies to `cicalendar.uk`, so feeds on staging and previews are still uncompressed.
+
+- **Calendar addresses**: these are secrets on the `cicalendaruk-staging` Worker, under Settings > Variables and Secrets. Their names are in `src/config.ts`. Previews have a separate copy, under Previews Base on the same page.
+
+- **Workers Builds**: the `cicalendaruk-staging` Worker is connected to this repo, under Settings > Build:
+
+  - **Production branch**: `staging`
+  - **Build command**: `npm run build`
+  - **Deploy command**: `npx wrangler deploy`
+  - **Preview builds**: on, with the command `npx wrangler preview`
+  - **Build cache**: off, as installing everything only takes a few seconds
