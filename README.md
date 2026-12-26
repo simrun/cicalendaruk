@@ -2,6 +2,9 @@
 
 UK Contact Improvisation Calendar
 
+- [Spec](docs/spec.md): how the site should work, why, and how that differs from today
+- [Decision log](docs/decisions.md): what was decided, by whom, and why
+
 ## Development
 
 We use VSCode and have relevant settings checked into the repo under `.vscode/`.

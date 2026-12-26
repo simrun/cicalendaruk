@@ -1,0 +1,139 @@
+# Decision log
+
+Why the [spec](spec.md) says what it does, and who decided. Add new entries at the end. Don't rewrite old ones: if a decision changes, add a new entry and note on the old one which entry replaced it.
+
+**Who:** use a person's first name. For an agent, give its name, its version if available, and the first name of the person it was working for, such as "Claude, for John". An agent's version may only be in the commit that added the entry. If one proposed something and another agreed, name both. Mark decisions no person has agreed to yet as **not yet reviewed**.
+
+```md
+## 0. Short title
+
+Date · Who
+
+What was decided, why, and any alternatives that were rejected.
+```
+
+## 1. Rewrite the site without Next.js
+
+25 December 2026 · John, with options from Claude
+
+Next.js and its dependencies need frequent security updates, and the Cloudflare adapter we use only supports versions with a known remote code execution bug. The site is a few simple pages and feeds, and its maintainers have little time. Supported ways to run Next.js on Cloudflare exist, but are far from simple.
+
+## 2. Use one Cloudflare Worker and one Durable Object
+
+25 December 2026 · John suggested Durable Objects; Claude, for John, chose a single one to hold all live data
+
+Durable Objects get much more CPU time than Workers on the free plan. Claude first proposed a D1 database for live data, but one Durable Object can store the data, process it and decide who refreshes it.
+
+## 3. Fetch feeds from visitors' locations
+
+25 December 2026 · John
+
+Google blocks some Cloudflare locations and not others. As long as some visitors arrive through an unblocked one, everyone can have fresh events.
+
+## 4. Use Google's ICS feeds, not its Calendar API
+
+25 December 2026 · John
+
+One mechanism for both Google and Bookwhen is simpler. Reconsider if blocks get really bad.
+
+## 5. Keep the mobile layout
+
+25 December 2026 · John
+
+Losing the responsive layout to simplify the code was suggested and rejected.
+
+## 6. Keep every event forever
+
+25 December 2026 · John
+
+Subscriptions go back 13 months, and Google and Bookwhen events go back equally far. The website shows everything, since that turned out not to slow it down.
+
+## 7. Refresh on a 30-minute timer, and whenever a page is opened
+
+26 December 2026 · Claude proposed, John agreed
+
+A timer alone would delay organisers' edits, which John wanted to avoid. Refreshing when a page opens keeps them almost immediate, and makes about as many requests to Google as today.
+
+## 8. Let the Durable Object choose who refreshes
+
+26 December 2026 · Claude, for John · not yet reviewed
+
+John suggested giving each location a slightly different delay, so they don't all fetch at once. The Durable Object sees every request anyway, so it can ask one location at a time. That has the same effect with less waiting.
+
+## 9. Only parse events that changed
+
+26 December 2026 · John suggested it, Claude tested it
+
+A typical edit then takes 4–5 ms instead of 60–130 ms, so we don't depend on Durable Objects' extra CPU time.
+
+## 10. Do large jobs in small, saved batches
+
+26 December 2026 · John
+
+Each run continues for up to about 200 ms, saving as it goes. If Cloudflare ever limits Durable Objects to 10 ms, large jobs will take more runs instead of failing.
+
+## 11. Treat disappearing events differently by source
+
+26 December 2026 · Claude proposed, John agreed
+
+Bookwhen drops events after about 3 months, but Google doesn't appear to. If many vanish at once, keep them and send an alert. The Apps Script keeps every past event, which is too simple.
+
+## 12. Keep a separate, append-only history
+
+26 December 2026 · John
+
+This site will become the only source for old events, so there should be an unchangeable record that only administrators and their coding agents can read, separate from the data used for serving.
+
+## 13. Store that history in D1
+
+26 December 2026 · Claude, for John · not yet reviewed
+
+It's free, separate from the Durable Object and easy to query, and triggers can block changes. R2 and a private Git repo were considered; see the [spec](spec.md#history-d1-proposed).
+
+## 14. Send alerts by email
+
+26 December 2026 · Claude, for John · not yet reviewed
+
+Maintainers don't need to check anything, and Cloudflare sends to verified addresses for free.
+
+## 15. Send the website JSON instead of ICS
+
+26 December 2026 · Claude proposed, John agreed
+
+It's much smaller, and browsers no longer need to parse calendars. FullCalendar shows the same events either way.
+
+## 16. Write filters as typed functions, with none to begin with
+
+26 December 2026 · John asked for flexible filters; Claude proposed the form; John agreed
+
+A function can check anything about an event without inventing a configuration language.
+
+## 17. Keep rest of UK on the London calendar only
+
+26 December 2026 · John
+
+It isn't maintained enough to show on the homepage. Organisers can keep policing which events belong, so there's no need to enforce the "multi-day" rule.
+
+## 18. Deploy dependency updates automatically when tests pass
+
+26 December 2026 · John
+
+Unattended security updates matter more than reviewing each one. This makes the tests the safety net.
+
+## 19. Don't preserve London's event IDs
+
+26 December 2026 · Claude, for John · not yet reviewed
+
+Subscriptions are read-only copies, so apps should replace the old events. If an iPhone test shows otherwise, map the current and future ones.
+
+## 20. Compress calendar feeds using a Cloudflare rule
+
+26 December 2026 · Claude proposed, John agreed
+
+Cloudflare doesn't compress `text/calendar` by default. A rule needs no code, and keeps working after the rewrite.
+
+## 21. Keep a living spec and this log
+
+26 December 2026 · John asked for them; Claude chose the layout
+
+The spec describes the intended design and any differences from the code. The log is one file, not one per decision, because that's easier to read and maintain at this size.
