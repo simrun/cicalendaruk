@@ -8,17 +8,23 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 
 ## Current state
 
-As of 26 December 2026, **none of this is built**, except the Compression Rule. The live site is a Next.js app on Cloudflare Pages, described in [AGENTS.md](../AGENTS.md). It differs from this spec in these ways:
+As of 26 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
-| Today                                                                                                                                             | Intended                                         |
+- **Alert emails** are written and tested, but not connected. They need the domain and addresses set up in Cloudflare.
+- **Past events** haven't been imported. The importer is ready: `scripts/import-past-events.ts`.
+- **Dependabot** isn't set up. A GitHub workflow runs the tests on every branch except `main`.
+- **Production** isn't configured. `wrangler.jsonc` only describes staging.
+- Things marked **(unverified)**.
+
+What the rewrite changes for people using the site:
+
+| Today                                                                                                                                             | After                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| Next.js on Pages, with 759 npm packages                                                                                                           | Plain TypeScript on Workers, with few packages   |
 | Every visit and subscription fetches from Google or Bookwhen                                                                                      | Serve a stored copy, refreshed in the background |
 | If Google blocks the Cloudflare IP address we're using, events are missing                                                                        | Show the last good copy                          |
 | London subscriptions are merged by [an Apps Script](https://github.com/johnmellor/GAS-ICS-Sync), which can delete events if it can't fetch a feed | Merge all regions ourselves                      |
 | Bookwhen events disappear after about 3 months, except in the merged London calendar                                                              | Keep every event forever                         |
-| The browser parses ICS files                                                                                                                      | The browser gets a short JSON list               |
-| No automated tests                                                                                                                                | Tests cover everything users do                  |
+| West of the UK, month titles are a month behind                                                                                                   | Titles are right everywhere                      |
 
 ## Goals
 
@@ -68,11 +74,12 @@ flowchart TD
 | A calendar app fetches a subscription | 31 minutes, meaning the timer didn't manage it |
 
 - **The stored copy is always served immediately.** On a page, the new version replaces it a second or two later if anything changed.
-- **The Durable Object hands out the work.** Every request already reads from it, so it can ask that request's Worker to refresh a feed in the background. It asks only one at a time per feed, and at most once a minute.
-- **If a location is blocked,** it isn't asked again for a while, and the next request from another location gets a turn. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
-- **The timer runs every 5 minutes and refreshes whichever feeds are due,** so one run never handles them all. We can't choose where it runs.
+- **Pages ask twice:** first for the stored copy, then to refresh it. The second reply waits for the refresh, and leaves out the events if they haven't changed. So the page always knows whether it's up to date, without having to guess how long to wait.
+- **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once a minute.
+- **If a location fails to fetch a feed,** it isn't asked for that feed again for 15 minutes, and the next request from another location gets a turn straight away. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
+- **The timer runs every 5 minutes and refreshes up to 3 feeds that are due,** so one run never handles them all. We can't choose where it runs.
 - **Responses must be complete calendars.** Google sometimes returns a CAPTCHA page, sometimes with a success status. Anything without both `BEGIN:VCALENDAR` and `END:VCALENDAR` counts as a failure and never replaces a good copy.
-- **If a copy is more than an hour old, the page says so,** such as "Showing events from 14:05".
+- **If a copy is still more than an hour old after trying to refresh it, the page says so,** such as "Showing events from 14:05".
 
 Expected load is about 720 fetches a day for the 10 current feeds, or 1,060 for all 17 planned ones. Today's site makes 800–900.
 
@@ -83,14 +90,14 @@ Fully parsing the London feeds takes 60–130 ms of CPU. The free plan allows Wo
 ### Only parse what changed
 
 1. Split the text into events, grouped by `UID`, so a series is handled together with its changed dates.
-2. Compare each group with the stored text, ignoring order and `DTSTAMP`.
+2. Compare each group with the stored text, ignoring order and `DTSTAMP`. Store the ones that differ.
 3. Parse only the groups that differ, using `ical.js`.
 
 **Why ignore `DTSTAMP`?** In these feeds it records when the file was generated, not when the event was edited, so it can change on every fetch. Comparing it would make every event look new. Google also shuffles the order.
 
-If the timezone definitions or other text outside the events change, reprocess the whole feed.
+**Look up time zones by name instead of using the feed's definitions.** Bookwhen's only start from the most recent clock change, so they give the wrong time for older events. It also means that changes to them don't matter.
 
-In a prototype on Cloudflare's local runtime, checking an unchanged feed took about 2.5 ms and one with 3 edits took 4–5 ms. These need confirming on Cloudflare itself.
+In Node, splitting the largest feed takes about 0.3 ms, and parsing each event about 0.05–0.25 ms. These need confirming on Cloudflare itself **(unverified)**.
 
 ### Work in small, saved steps
 
@@ -98,12 +105,14 @@ Large jobs, such as the first import, a new filter or a big change, mark events 
 
 - **Save after every batch, and keep going** for up to about 200 ms of work per run. Schedule a Durable Object alarm for whatever is left.
 - **If Cloudflare stops a run early, finished batches are kept.** The alarm retries and continues from there. So if the limit fell to 10 ms, big jobs would take more runs instead of failing.
-- **Save the raw text before processing it,** so a stopped run doesn't need another fetch.
+- **Save changed events before processing them,** about 40 at a time, so a stopped run doesn't need another fetch.
+- **Keep serving the previous version of a feed until all of its changes are ready,** so nobody sees half of them.
+- **Process everything again after each deployment,** in case the code, filters or regions changed. Nobody has to remember to trigger it.
 - **Count batches, not time.** On Cloudflare the clock doesn't move while code is running, so the code can't measure its own CPU use.
 - **`await` storage between batches.** Writes with no `await` between them are saved as a single unit, so a stopped run could lose them all.
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
 
-Saving progress after a CPU limit is **(unverified)**, because the local runtime doesn't enforce the limit. The tests should simulate it by aborting partway through.
+Saving progress after a CPU limit is **(unverified)**, because the local runtime doesn't enforce the limit. The tests simulate it by aborting the Durable Object after every step.
 
 **Cold starts:** the first update after a restart took very roughly 10–30 ms, as the code isn't optimised yet. The same steps help, since each retry resumes where the last stopped, but only if a single step fits within the limit. Cloudflare also tolerates occasional overruns.
 
@@ -113,19 +122,22 @@ Saving progress after a CPU limit is **(unverified)**, because the local runtime
 
 For serving the site. It can be rebuilt from the history below.
 
-- One row per feed with its current events, their expanded dates, and when it was last checked and changed. Storing whole feeds took half the CPU of rebuilding one large merged file on every edit.
-- Past events that have left their feed, in separate rows so they're rarely rewritten.
-- Rows can't exceed 2 MB.
+- One row per event, with its original text and its expanded dates.
+- For each region and feed, all of its events joined together, ready to send. A request only reads these, which matters because the free plan allows 5 million rows read a day and London alone has over 1,000 events. After an edit, only that feed is joined again.
+- Past events that have left their feed are joined separately, so they're rarely rewritten.
+- Rows can't exceed 2 MB, so large feeds are split.
+- Events that organisers removed are deleted. They're still in the history.
 
 ### History (D1)
 
 A private, append-only record of every change to every feed. Once Bookwhen drops an event, our copy may be the only one, so it needs protecting from bugs in the serving code.
 
-- **Each row** is one event added, changed or removed: when, which feed, its `UID`, and its full ICS text. This is enough to reconstruct any feed at any time.
+- **Each row** is one event added, changed, removed, expired or imported: when, which feed, its `UID`, and its full ICS text if that changed. This is enough to reconstruct any feed at any time.
+- **The Durable Object creates the table and triggers itself,** so there are no separate database migrations to run.
 - **Append-only:** database triggers reject updates and deletes, so a bug can't rewrite history. An administrator could still remove the triggers on purpose.
 - **No change is lost if D1 is down.** The Durable Object saves each change to an outbox along with the live data, and clears it once D1 confirms. Each change has a unique ID, so retrying can't duplicate it.
 - **Private:** the website has no route to it. Administrators can query it in the Cloudflare dashboard, and coding agents with a read-only API token.
-- **Removing personal data:** organisers may ask us to erase something they deleted. That's a deliberate manual step: drop the trigger, redact the row, restore the trigger. Record that it was done, but not what was removed.
+- **Removing personal data:** organisers may ask us to erase something they deleted. That's a deliberate manual step: drop the trigger and redact the row. The site restores the trigger when it next restarts, such as after a deployment. Record that it was done, but not what was removed.
 
 Why D1: it's separate from the Durable Object, free up to 500 MB per database, and easy to query. R2 can lock files against deletion, but isn't enabled on the account and is harder to search. A private Git repo would need the site to hold a write token.
 
@@ -135,14 +147,16 @@ D1 can only be restored to points in the last 7 days on the free plan, so an occ
 
 | What happened                                   | What we do                                                                                                                                       |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A Bookwhen event vanishes at about 3 months old | It expired. Keep showing it                                                                                                                      |
+| A Bookwhen event vanishes after 85 days or more | It expired. Keep showing it                                                                                                                      |
 | A Bookwhen event vanishes sooner                | The organiser removed it. Hide it                                                                                                                |
 | A Google event vanishes, whatever its age       | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
-| Every event vanishes from a feed                | Probably a problem with the feed. Keep showing them                                                                                              |
+| A feed becomes completely empty                 | Probably a problem with the feed. Keep showing its events                                                                                        |
 
 Hidden events stay in the history.
 
-The last rule doesn't count events that expired. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
+Bookwhen drops events after 3 calendar months, which is 89–92 days, so 85 leaves some margin.
+
+The last rule doesn't count events that expired. If every event vanishes but others replace them, we trust the feed. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 
 If only some events vanish, we trust the feed, however many it is. The history makes it possible to restore them.
 
@@ -150,10 +164,11 @@ If only some events vanish, we trust the feed, however many it is. The history m
 
 The site emails the maintainers when:
 
-- every event vanishes from a feed
+- a feed becomes empty
 - 20 or more events vanish from a feed at once, but not all. Smaller numbers are likely to be a teacher editing a term's events
 - a feed hasn't refreshed for 24 hours
-- changes aren't reaching the history database
+- changes aren't reaching the history database for an hour
+- an event can't be read
 
 It sends one email per problem, not one per attempt. [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) is free for sending to verified addresses. It needs `cicalendar.uk` onboarded under Email Sending, and each maintainer's address verified. Keep those addresses out of this public repo.
 
@@ -165,7 +180,8 @@ This can't report the site being completely down.
   - Descriptions are 75% of the London ICS and the calendar doesn't show them. The server uses them to find each event's link, then leaves them out.
   - Expanding repeats on the server means one implementation, and about 25 KB less JavaScript. The cost is a slightly longer list, and choosing how far ahead to go: 13 months for repeating events, and no limit for others.
   - With all history since May 2024, London is about 244 KB, or 31 KB compressed.
-- **FullCalendar** displays JSON exactly as it does ICS: a comparison of 8 feeds over 30 months, in London and New York time zones, found no differences.
+- **FullCalendar** displays our JSON exactly as the old site displays ICS. Comparing every event shown on `/london`, `/southwest` and `/brighton` over 34 months, using the same copies of the real feeds, found one difference: a series that goes further ahead than 13 months.
+- **Links** must start with `http:` or `https:`, so that a feed can't run code on our site. They come from the event's URL, location or description.
 - **Times:** send UK local times. Today, visitors abroad see repeating events in UK time but most one-off Google events in their own time zone, because Google writes the two differently.
 - **Keep the look and behaviour,** especially the responsive mobile layout in `fullcalendar.css`.
 - **History:** visitors can page back through everything we have.
@@ -180,27 +196,15 @@ This can't report the site being completely down.
 - **They go back 13 months.** London would be about 860 KB before compression, half its current size. Google and Bookwhen events go back equally far.
 - **Never return a partial calendar as a success.** Apps would treat missing events as deleted. With no stored copy at all, return a 5xx error.
 - **Output is stable:** the same events give the same file, so apps can skip downloading it if they support `ETag` **(unverified for Apple)**. Events need a `DTSTAMP`, so use the time the event last changed.
+- **Leave out a feed's own time zone definitions,** except for zones other than London, and send a complete one for London.
 - **Event IDs will change** for London when we stop using the Apps Script. Subscriptions are read-only copies, so we expect apps to swap the old events for the new **(unverified on iOS)**. Ask someone with an iPhone to subscribe to staging before and after. If it causes duplicates, map the roughly 140 current and future events to their old IDs.
 - **Compression** comes from a Cloudflare rule, described in the [README](../README.md#cloudflare-settings).
 
 ## Regions, feeds and filters
 
-One typed config file lists every region, its feeds, colours, and optional filters. Adding a feed should mean editing that file and adding its `ICS_URL_*` secret. Regions can have special cases; don't force them into a common shape if code is clearer.
+One typed config file, `src/config.ts`, lists every region, its feeds, colours, and optional filters. Adding a feed should mean editing that file and adding its `ICS_URL_*` secret. Regions can have special cases; don't force them into a common shape if code is clearer.
 
-```ts
-interface CalendarEvent {
-  title: string;
-  description: string;
-  location: string;
-  url?: string;
-  start: Date;
-  end: Date;
-  days: number; // A daily series counts as multi-day.
-  recurring: boolean;
-  feed: FeedName;
-}
-type Filter = (event: CalendarEvent) => boolean; // true = show
-```
+A filter is a function that takes an event and returns whether to show it. `src/config.ts` defines what it can check. Filters belong to a feed within a region, so the same feed can be filtered differently on two pages.
 
 - **No filters are needed yet.** They must be easy to add: likely uses are hiding events in other cities or countries, or that aren't Contact Improvisation.
 - **Events are stored unfiltered,** so changing a filter also applies to history.
@@ -210,7 +214,7 @@ type Filter = (event: CalendarEvent) => boolean; // true = show
 ## Dependencies and updates
 
 - **At runtime:** FullCalendar in the browser, `ical.js` in the Durable Object, and nothing else unless it clearly earns its place.
-- **For development:** TypeScript, Wrangler and test tools. Node only runs builds and tests; Cloudflare maintains what runs in production.
+- **For development:** TypeScript, Wrangler, esbuild, Prettier and Playwright. Pages use plain CSS, not Tailwind. Tests use Node's own test runner and Wrangler's test harness. Node only runs builds and tests; Cloudflare maintains what runs in production.
 - **Dependabot updates merge and deploy by themselves when all tests pass.** The tests are therefore the only safety net, so treat gaps in them as production risks.
 - **Failed updates should email the maintainers, and need dealing with within 90 days.** Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
 - **Wait a few days before taking new releases,** except security fixes, since malicious releases are usually caught quickly.
@@ -220,7 +224,7 @@ type Filter = (event: CalendarEvent) => boolean; // true = show
 Everything a user does should have an automated test. Tests use saved sample feeds and a fake Google that can return CAPTCHAs, errors and cut-off files. They must never contact the real feeds.
 
 - Viewing each region, on desktop and mobile, and opening an event
-- Every subscription URL, and rejecting unknown ones
+- Every subscription URL, and rejecting unknown ones. Removing one must fail a test
 - An organiser adding, editing and deleting events, including one date of a series
 - Google blocking one location, then all of them, then recovering
 - Bookwhen expiry, deletions, and some or all of a feed's events vanishing
@@ -229,10 +233,13 @@ Everything a user does should have an automated test. Tests use saved sample fee
 - History recording every change, including while D1 is down
 - Filters, UK clock changes, and all-day and multi-day events
 
+When adding a test for something important, break the code on purpose to check that the test notices.
+
 ## Staging and deployment
 
-- Pushing to `main` deploys to production. Other branches get their own [Worker Preview](https://developers.cloudflare.com/workers/previews/), with its own Durable Object. They need a separate D1 database, so testing never touches the real history.
-- Timers don't run in previews, so staging needs another way to trigger one.
+- **Production** will deploy when `main` is pushed.
+- **Staging is a separate Worker,** `cicalendaruk-staging`, with its own Durable Object, D1 database and secrets. Workers Builds deploys one chosen branch to it. [Worker Previews](https://developers.cloudflare.com/workers/previews/) would give every branch its own address, but their timers don't run, so they can't test refreshing. They could be added later for reviewing changes to pages.
+- Search engines are asked not to index `workers.dev` addresses.
 
 ### Free plan limits
 
@@ -250,7 +257,7 @@ Everything a user does should have an automated test. Tests use saved sample fee
 
 1. Build it with tests, using sample feeds.
 2. Deploy to staging, and compare every page and subscription URL with the live site.
-3. Import past events from the merged London calendar, which has the only known copy of about 750. Nearly all link to their Bookwhen page, so they can be matched to the right feed.
+3. Import past events from the merged London calendar, which has the only known copy of about 750, using `scripts/import-past-events.ts`. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on 26 December 2026 matched 747, and couldn't match 3.
 4. Set up alert emails. **Remind John to add and verify his email address.**
 5. Send some live traffic to the Worker using a temporary route, then move the domain. Removing the route returns traffic to Pages.
 6. Leave the old site ready to switch back to for a couple of weeks.
@@ -263,5 +270,5 @@ Start archiving as early as possible, even before the new site is live: Brighton
 
 - Which events outside the UK or a feed's region should be shown? This needs discussing with organisers.
 - When should rest of UK get its own page?
-- Should pages keep Tailwind, or use plain CSS to save dependencies?
-- How should an event that appears in two feeds be shown?
+- How should an event that appears in two feeds be shown? For now it appears twice, and subscriptions contain both copies with the same ID.
+- Is anything using `/feeds/*.ics`, which the old site has and the rewrite doesn't?

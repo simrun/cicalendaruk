@@ -2,31 +2,27 @@
 
 UK Contact Improvisation Calendar
 
-- [Spec](docs/spec.md): how the site should work, why, and how that differs from today
+- [Spec](docs/spec.md): how the site works, and why
 - [Decision log](docs/decisions.md): what was decided, by whom, and why
+
+**This branch is a rewrite that isn't live yet.** The live site is built from `main`.
 
 ## Development
 
-We use VSCode and have relevant settings checked into the repo under `.vscode/`.
+You need Node 22.19 or later, which `nvm install` provides. We use VSCode, which will suggest extensions and format files as you save.
 
-1. Install VSCode extensions from `.vscode/extensions.json` using the `Extensions: Show Recommended Extensions` command
-1. Add environment variables as `KEY=value` pairs in `.dev.vars` (not `.env.local`, since we are running on Cloudflare)
-1. Install nvm
-1. Run `nvm install` to install the node version specified in `.nvmrc`
-1. Run `npm install` to install dependencies
-1. Run `npm run dev` to start the local development server
-1. Open `http://localhost:3000` with your browser.
+1. Run `npm install`
+1. For the browser tests, run `npx playwright install chromium`
+1. Add calendar addresses as `KEY=value` pairs in `.dev.vars`. Their names are in `src/config.ts`. Keep the values secret, as anyone with one can read the calendar behind it
+1. Run `npm run dev`, and open `http://localhost:8787`
 
-Pages live in `src/app/` (NextJS app router). The development server auto-reloads as you edit.
+Run `npm run check` and `npm test` before pushing.
 
 ## Deployment
 
-The app is deployed on Cloudflare Pages. To build and test locally against the Cloudflare Worker runtime:
+The site runs on Cloudflare Workers. Workers Builds deploys the branch `claude/affectionate-knuth-49d99f` to a staging copy, `cicalendaruk-staging`. Production isn't set up yet.
 
-1. Run `npx @cloudflare/next-on-pages` to build
-1. Preview using `npx wrangler pages dev .vercel/output/static`
-
-If environment variables change, update them in [Cloudflare dashboard > Workers & Pages > cicalendaruk > Settings > Environment variables](https://dash.cloudflare.com/?to=/:account/pages/view/cicalendaruk/settings/environment-variables).
+The calendar addresses are secrets, under the Worker's **Settings > Variables and Secrets**. Everything else is in `wrangler.jsonc`.
 
 ### Cloudflare settings
 

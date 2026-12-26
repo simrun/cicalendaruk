@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { event, weeklySeries } from "./fake-feeds.ts";
+import { bookwhenEvent, event, weeklySeries } from "./fake-feeds.ts";
 import { jam, many, useSite } from "./helpers.ts";
-import { MINUTE } from "./site.ts";
+import { DAY, MINUTE } from "./site.ts";
 
 const site = useSite();
 
@@ -83,8 +83,9 @@ test("work that's stopped partway is finished later", async () => {
 
     site.feeds.events.set("bristol-manual", second);
     await site.stopAfter(steps);
-    for (let runs = 0; ; runs++) {
-      assert.ok(runs < 100, "It isn't making progress");
+    let stops = 0;
+    for (;;) {
+      assert.ok(stops < 100, "It isn't making progress");
       await site.advance(MINUTE);
       const finished = await site.events("bristol", "LHR").then(
         () => true,
@@ -93,15 +94,15 @@ test("work that's stopped partway is finished later", async () => {
       // Nobody sees half of the changes.
       const shown = (await site.shown("bristol")).join();
       if (shown !== before && steps) {
-        assert.equal(shown, expected.shown.join(), `after ${runs} runs`);
+        assert.equal(shown, expected.shown.join(), `after ${stops} stops`);
       }
       assert.equal((await site.subscribe("bristol=all")).status, 200);
       if (finished) break;
+      stops++;
     }
     await site.finishWork();
-    const stops = await (await site.store()).setting("times stopped");
     return {
-      stops: stops ?? 0,
+      stops,
       shown: await site.shown("bristol"),
       subscription: (
         await (await site.subscribe("bristol=all")).text()
@@ -135,6 +136,43 @@ test("a first copy that's stopped partway isn't shown", async () => {
   await site.finishWork();
   await site.advance(MINUTE);
   assert.equal((await site.shown("bristol", "LHR")).length, 95);
+});
+
+test("changes that are only partly saved aren't shown the next day", async () => {
+  site.feeds.events.set("bristol-manual", many(50));
+  await site.events("bristol", "LHR");
+  const before = await site.shown("bristol");
+  site.feeds.events.set("bristol-manual", many(95, "Other"));
+  await site.stopAfter(1);
+  await site.advance(MINUTE);
+  await site.events("bristol", "LHR").catch(() => {});
+  await site.stopAfter(0);
+  // Every subscription is rebuilt each day, but this feed isn't ready.
+  site.feeds.fault = "error";
+  await site.advance(DAY);
+  await site.tick();
+  assert.deepEqual(await site.shown("bristol"), before);
+  site.feeds.fault = undefined;
+  await site.events("bristol", "MAN");
+  assert.equal((await site.shown("bristol")).length, 95);
+});
+
+test("events don't disappear while they expire or return", async () => {
+  const old = bookwhenEvent("x", "s1", "Old", "20260901");
+  const other = bookwhenEvent("x", "s2", "Other", "20270301");
+  site.feeds.events.set("brighton-movingstillness", [old, other]);
+  await site.events("brighton", "LHR");
+  await site.stopAfter(1);
+  for (const events of [[other], [old, other]]) {
+    site.feeds.events.set("brighton-movingstillness", events);
+    await site.advance(MINUTE);
+    await site.events("brighton", "LHR").catch(() => {});
+    for (let i = 0; i < 8; i++) {
+      const shown = await site.shown("brighton");
+      assert.ok(shown.includes("2026-09-01T19:00:00 Old"));
+      await (await site.store()).runAlarm().catch(() => {});
+    }
+  }
 });
 
 test("an alarm finishes work without another refresh", async () => {

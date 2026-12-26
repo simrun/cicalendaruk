@@ -58,9 +58,8 @@ export class CalendarStore extends RealStore {
   /** Stops abruptly after "steps per run", like a CPU limit would. */
   protected override async onStepSaved(): Promise<void> {
     const limit = this.setting("steps per run");
-    if (!limit || ++this.#steps < limit) return;
-    this.set("times stopped", (this.setting("times stopped") ?? 0) + 1);
-    await this.restart();
+    // Loses anything that isn't saved yet, so don't wait for storage here.
+    if (limit && ++this.#steps >= limit) this.ctx.abort("Stopped by test");
   }
 
   async restart(): Promise<void> {
