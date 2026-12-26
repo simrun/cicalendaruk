@@ -69,6 +69,8 @@ type FeedRow = {
   name: FeedName;
   /** When we last got a complete copy, or null if we never have. */
   checked_at: number | null;
+  /** The same, but for the events that we send, which take time to prepare. */
+  shown_at: number | null;
   attempted_at: number;
   created_at: number;
   empty_since: number | null;
@@ -159,7 +161,7 @@ export class CalendarStore extends DurableObject<Env> {
     const version = parts.map((part) => part.hash).join("-");
     const entries = parts.map(({ feed, body }) => {
       const { label, color, ...rest } = feeds[feed];
-      const checked = this.#feed(feed).checked_at;
+      const checked = this.#feed(feed).shown_at;
       const details: RegionEvents["feeds"][number] = {
         name: feed,
         label,
@@ -283,13 +285,16 @@ export class CalendarStore extends DurableObject<Env> {
     return chosen;
   }
 
-  /** Whether another caller is refreshing any of these feeds right now. */
+  /**
+   * Whether any of these feeds is being fetched, or has changes that we're still
+   * preparing to send.
+   */
   isRefreshing(candidates: FeedName[]): boolean {
     return candidates.some((name) => {
-      const { attempted_at, checked_at } = this.#feed(name);
+      const { attempted_at, shown_at } = this.#feed(name);
       return (
         attempted_at > this.now() - 10 * SECOND &&
-        attempted_at > (checked_at ?? 0)
+        attempted_at > (shown_at ?? 0)
       );
     });
   }
@@ -408,6 +413,7 @@ export class CalendarStore extends DurableObject<Env> {
           returned > 0 ? ["live", "past"] : ["past", "live"],
         );
       }
+      this.#updateShownAt(feed);
       this.#resolve(`stale:${feed}`);
     });
     console.log({
@@ -579,6 +585,16 @@ export class CalendarStore extends DurableObject<Env> {
     }
   }
 
+  /** Call this whenever a feed might have nothing left to prepare. */
+  #updateShownAt(feed: FeedName): void {
+    this.#sql.exec(
+      `UPDATE feeds SET shown_at = checked_at WHERE name = ? AND NOT saving
+        AND NOT EXISTS (SELECT 1 FROM todo_events WHERE feed = feeds.name)
+        AND NOT EXISTS (SELECT 1 FROM todo_outputs WHERE feed = feeds.name)`,
+      feed,
+    );
+  }
+
   /** Does any outstanding work, one saved step at a time. */
   async #work(): Promise<void> {
     if (this.#nextStep()) {
@@ -730,6 +746,7 @@ export class CalendarStore extends DurableObject<Env> {
         format,
         state,
       );
+      this.#updateShownAt(feed);
     });
   }
 

@@ -7,6 +7,7 @@ import {
   fillFeeds,
   intensive,
   jam,
+  many,
   refreshAll,
   useSite,
   waitFor,
@@ -102,12 +103,15 @@ test("a visitor waits for someone else's refresh", async () => {
   await site.events("bristol", "LHR");
   site.feeds.events.set("bristol-manual", [jam, intensive]);
   await site.advance(MINUTE);
-  site.feeds.delay = 2500;
+  site.feeds.delay = 1000;
+  // Slow enough to notice if they get a reply before the events are ready.
+  await (await site.store()).set("step delay", 200);
   const first = site.shown("bristol", "LHR");
   await waitFor(() => site.feeds.requests.length === 2);
   assert.equal((await site.shown("bristol", "MAN")).length, 2);
   assert.equal(site.feeds.requests.length, 2);
-  await first;
+  assert.equal((await first).length, 2);
+  await (await site.store()).set("step delay", 0);
 
   // If that fails, they try themselves.
   await site.advance(MINUTE);
@@ -122,6 +126,58 @@ test("a visitor waits for someone else's refresh", async () => {
     (await second).feeds[0].checked,
     new Date(site.now).toISOString(),
   );
+});
+
+test("old events are never marked as new", async () => {
+  const bristol = async () => {
+    const [{ checked, events }] = (await site.events("bristol")).feeds;
+    return `${events?.length} from ${checked}`;
+  };
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.events("bristol", "LHR");
+  const before = await bristol();
+  site.feeds.events.set("bristol-manual", [jam, intensive]);
+  await site.advance(MINUTE);
+  await (await site.store()).set("step delay", 100);
+
+  let done = false;
+  const refreshed = site.events("bristol", "LHR").then(() => (done = true));
+  const seen = new Set<string>();
+  while (!done) {
+    seen.add(await bristol());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await refreshed;
+  // Having the new events early is fine, as the page then checks again.
+  const [oldTime, newTime] = [START, START + MINUTE].map((time) =>
+    new Date(time).toISOString(),
+  );
+  assert.ok(seen.has(before));
+  assert.ok(!seen.has(`1 from ${newTime}`));
+  assert.equal(before, `1 from ${oldTime}`);
+  assert.equal(await bristol(), `2 from ${newTime}`);
+});
+
+test("a refresh with too many changes for one run waits for them", async () => {
+  site.feeds.events.set("bristol-manual", many(450));
+  const { feeds } = await site.events("bristol", "LHR");
+  assert.equal(feeds[0].events?.length, 450);
+  assert.equal(feeds[0].checked, new Date(site.now).toISOString());
+});
+
+test("visitors don't wait for work caused by a deployment", async () => {
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.events("bristol", "LHR");
+  await (await site.store()).forgetVersion();
+  await (await site.store()).restart().catch(() => {});
+  const refreshing = await (
+    await site.store()
+  ).isRefreshing(["bristol-manual"]);
+  const [{ waiting }] = await site.query<{ waiting: number }>(
+    "SELECT count(*) AS waiting FROM todo_outputs WHERE feed = 'bristol-manual'",
+  );
+  assert.ok(waiting > 0);
+  assert.equal(refreshing, false);
 });
 
 test("a refresh finishes even if the visitor leaves", async () => {

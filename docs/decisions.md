@@ -244,7 +244,7 @@ Bristol's was an email address, and Brighton's was "CI Schedule", though its pag
 
 ## 39. Treat Bookwhen events as expired after 30 days, not 85
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 85 days relied on Bookwhen's undocumented 3-month limit. If that got shorter, expiring events would have looked as if organisers had removed them, usually too few at once to send an alert.
 

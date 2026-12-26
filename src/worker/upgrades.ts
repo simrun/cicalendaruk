@@ -83,4 +83,10 @@ export const upgrades: string[] = [
     sent_at INTEGER
   );
   `,
+  `
+  -- When the events we're sending were fetched. It's behind checked_at while we
+  -- process changes, so that pages don't think old events are new.
+  ALTER TABLE feeds ADD shown_at INTEGER;
+  UPDATE feeds SET shown_at = checked_at;
+  `,
 ];

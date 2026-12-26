@@ -78,6 +78,7 @@ So copies are normally at most 35 minutes old, or 45 if many feeds are due at on
 - **The stored copy is always served immediately.** On a page, the new version replaces it a second or two later if anything changed.
 - **Pages ask twice:** first for the stored copy, then to refresh it. The second reply waits for the refresh, and leaves out the events if they haven't changed. So the page always knows whether it's up to date, without having to guess how long to wait.
 - **A refresh finishes even if the visitor leaves,** because the Worker passes it to `waitUntil`. Otherwise Cloudflare may cancel it, which wastes that visitor's location and stops anyone else from trying for a minute. The local runtime doesn't cancel work when a visitor disconnects, so the test only imitates that. It needs checking on staging **(unverified)**.
+- **Old events are never sent as if they were new.** Changes take a moment to process after they're saved, so the store records separately when it last got a copy of each feed, and which copy it's sending. A visitor waits for the second to catch up, for up to 10 seconds.
 - **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once a minute.
 - **If a location fails to fetch a feed,** it isn't asked for that feed again for 15 minutes, and the next request from another location gets a turn straight away. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
 - **The timer runs every 5 minutes and refreshes up to 3 feeds that are due,** so one run never handles them all. We can't choose where it runs.
@@ -157,7 +158,7 @@ D1 can only be restored to points in the last 7 days on the free plan, so an occ
 
 Hidden events stay in the history.
 
-**Why 30 days (proposed)?** We can only guess why a Bookwhen event vanished. Bookwhen currently drops events after 3 calendar months, but it doesn't document that, and could change it. Organisers rarely delete an event a month after it happened, and showing one by mistake does less harm than losing history. We count from when the event's last date started, because we don't know whether Bookwhen counts from the start or the end **(unverified)**, and some last over two weeks.
+**Why 30 days?** We can only guess why a Bookwhen event vanished. Bookwhen currently drops events after 3 calendar months, but it doesn't document that, and could change it. Organisers rarely delete an event a month after it happened, and showing one by mistake does less harm than losing history. We count from when the event's last date started, because we don't know whether Bookwhen counts from the start or the end **(unverified)**, and some last over two weeks.
 
 The last rule doesn't count events that expired. If every event vanishes but others replace them, we trust the feed. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 

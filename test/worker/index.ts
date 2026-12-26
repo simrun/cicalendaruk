@@ -11,7 +11,12 @@ regionConfig.southwest.feeds[0].filter = (event) =>
   !(event.recurring && event.days > 1 && event.title.includes("[no long]"));
 
 type Setting =
-  "clock" | "steps per run" | "times stopped" | "history down" | "email down";
+  | "clock"
+  | "steps per run"
+  | "step delay"
+  | "times stopped"
+  | "history down"
+  | "email down";
 
 export class CalendarStore extends RealStore {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -57,6 +62,8 @@ export class CalendarStore extends RealStore {
 
   /** Stops abruptly after "steps per run", like a CPU limit would. */
   protected override async onStepSaved(): Promise<void> {
+    const delay = this.setting("step delay");
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     const limit = this.setting("steps per run");
     // Loses anything that isn't saved yet, so don't wait for storage here.
     if (limit && ++this.#steps >= limit) this.ctx.abort("Stopped by test");

@@ -96,7 +96,8 @@ async function regionEvents(
     };
     await update();
     if (await getStore(env).isRefreshing(names)) {
-      // Another visitor is already fetching some, so wait for that.
+      // Another visitor is already fetching some, or there are too many changes
+      // to finish in one go, so wait for that.
       for (
         let i = 0;
         i < 20 && (await getStore(env).isRefreshing(names));
