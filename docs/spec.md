@@ -77,7 +77,7 @@ So copies are normally at most 35 minutes old, or 45 if many feeds are due at on
 
 - **The stored copy is always served immediately.** On a page, the new version replaces it a second or two later if anything changed.
 - **Pages ask twice:** first for the stored copy, then to refresh it. The second reply waits for the refresh, and leaves out the events if they haven't changed. So the page always knows whether it's up to date, without having to guess how long to wait.
-- **A refresh finishes even if the visitor leaves,** because the Worker passes it to `waitUntil`. Otherwise Cloudflare may cancel it, which wastes that visitor's location and stops anyone else from trying for a minute. The local runtime doesn't cancel work when a visitor disconnects, so the test only imitates that. It needs checking on staging **(unverified)**.
+- **A refresh finishes even if the visitor leaves,** because the Worker passes it to `waitUntil`. Otherwise Cloudflare may cancel it, which wastes that visitor's location and stops anyone else from trying for a minute. This worked on staging. The local runtime doesn't cancel work when a visitor disconnects, so the test only imitates that.
 - **Old events are never sent as if they were new.** Changes take a moment to process after they're saved, so the store records separately when it last got a copy of each feed, and which copy it's sending. A visitor waits for the second to catch up, for up to 10 seconds.
 - **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once a minute.
 - **If a location fails to fetch a feed,** it isn't asked for that feed again for 15 minutes, and the next request from another location gets a turn straight away. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
@@ -250,7 +250,7 @@ When adding a test for something important, break the code on purpose to check t
 
 - **Production** will deploy when `main` is pushed.
 - **Staging is a separate Worker,** `cicalendaruk-staging`, with its own Durable Object, D1 database and secrets. Workers Builds deploys the `staging` branch to it. To try some work there, push it to that branch. It's for testing everything together, including timers.
-- **Other branches get a [preview](https://developers.cloudflare.com/workers/previews/)** of that Worker, each with its own address and Durable Object **(unverified)**. Timers don't run there, so a feed only refreshes when someone opens a page, a subscription or a `/feeds` address. Previews don't keep a history, so they can't mix their changes with staging's. Their secrets are separate from staging's, under the Worker's Previews settings.
+- **Other branches get a [preview](https://developers.cloudflare.com/workers/previews/)** of that Worker, each with its own address and Durable Object. Timers don't run there, so a feed only refreshes when someone opens a page, a subscription or a `/feeds` address. Previews don't keep a history, so they can't mix their changes with staging's. Their secrets are separate from staging's, under the Worker's Previews settings.
 - Search engines are asked not to index `workers.dev` addresses.
 
 ### Free plan limits

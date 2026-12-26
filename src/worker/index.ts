@@ -216,6 +216,8 @@ async function refreshFeed(
     return false;
   }
   const response = await fetch(url, {
+    // Unzipping would use some of our limited CPU time.
+    headers: { "Accept-Encoding": "identity" },
     signal: AbortSignal.timeout(10_000),
     cache: "no-store",
   }).catch(() => undefined);
