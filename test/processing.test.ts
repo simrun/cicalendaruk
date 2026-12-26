@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
+import { upgrades } from "../src/worker/upgrades.ts";
 import { bookwhenEvent, event, weeklySeries } from "./fake-feeds.ts";
 import { jam, many, useSite } from "./helpers.ts";
 import { DAY, MINUTE } from "./site.ts";
@@ -235,4 +237,25 @@ test("large feeds are stored in several rows", async () => {
       WHERE format = 'ics' AND region = 'bristol' AND state = 'live'`,
   );
   assert.ok(chunks > 1);
+});
+
+test("existing steps for upgrading the database haven't changed", () => {
+  const hashes = upgrades.map((sql) =>
+    createHash("sha256").update(sql).digest("hex").slice(0, 16),
+  );
+  // Tests start with an empty database, so wouldn't notice that a deployed one
+  // is missing a change. If this fails, undo your edit and add a new step. Only
+  // add to this list, never change what's in it.
+  assert.deepEqual(hashes, ["b499ccd980c5c8e1"]);
+});
+
+test("restarting doesn't repeat upgrades or lose anything", async () => {
+  site.feeds.events.set("bristol-manual", many(3));
+  await site.events("bristol", "LHR");
+  await site.restart();
+  assert.equal((await site.shown("bristol")).length, 3);
+  const [{ value }] = await site.query<{ value: string }>(
+    "SELECT value FROM meta WHERE key = 'upgrades'",
+  );
+  assert.equal(Number(value), upgrades.length);
 });

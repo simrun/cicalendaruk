@@ -23,6 +23,7 @@ import {
   processEvent,
   splitCalendar,
 } from "./ics.ts";
+import { upgrades } from "./upgrades.ts";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -102,84 +103,7 @@ export class CalendarStore extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.#sql.exec(`
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-      CREATE TABLE IF NOT EXISTS feeds (
-        name TEXT PRIMARY KEY,
-        checked_at INTEGER,
-        attempted_at INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        empty_since INTEGER,
-        saving INTEGER NOT NULL DEFAULT 0,
-        time_zones TEXT NOT NULL DEFAULT '{}'
-      );
-      -- "past" events have left their feed for being old, but we still show
-      -- them. Events that the organiser removed are only in the history.
-      CREATE TABLE IF NOT EXISTS events (
-        feed TEXT NOT NULL,
-        uid TEXT NOT NULL,
-        ics TEXT NOT NULL,
-        changed_at INTEGER NOT NULL,
-        state TEXT NOT NULL,
-        -- The rest is worked out from the above, and null until then.
-        json TEXT,
-        subscription_ics TEXT,
-        hidden_in TEXT,
-        last_start INTEGER,
-        last_end INTEGER,
-        continues INTEGER,
-        PRIMARY KEY (feed, uid)
-      );
-      CREATE INDEX IF NOT EXISTS events_by_state ON events (feed, state);
-      -- Events of each feed joined together, ready to send.
-      CREATE TABLE IF NOT EXISTS outputs (
-        region TEXT NOT NULL,
-        feed TEXT NOT NULL,
-        format TEXT NOT NULL,
-        state TEXT NOT NULL,
-        chunk INTEGER NOT NULL,
-        body TEXT NOT NULL,
-        hash TEXT NOT NULL,
-        PRIMARY KEY (region, feed, format, state, chunk)
-      );
-      -- Work to do.
-      CREATE TABLE IF NOT EXISTS todo_events (
-        feed TEXT NOT NULL,
-        uid TEXT NOT NULL,
-        PRIMARY KEY (feed, uid)
-      ) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS todo_outputs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        region TEXT NOT NULL,
-        feed TEXT NOT NULL,
-        format TEXT NOT NULL,
-        state TEXT NOT NULL,
-        UNIQUE (region, feed, format, state)
-      );
-      -- Changes that aren't in the permanent history yet.
-      CREATE TABLE IF NOT EXISTS outbox (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL,
-        at TEXT NOT NULL,
-        feed TEXT NOT NULL,
-        uid TEXT NOT NULL,
-        change TEXT NOT NULL,
-        ics TEXT
-      );
-      CREATE TABLE IF NOT EXISTS failures (
-        location TEXT NOT NULL,
-        feed TEXT NOT NULL,
-        until INTEGER NOT NULL,
-        PRIMARY KEY (location, feed)
-      );
-      CREATE TABLE IF NOT EXISTS alerts (
-        problem TEXT PRIMARY KEY,
-        subject TEXT NOT NULL,
-        body TEXT NOT NULL,
-        raised_at INTEGER NOT NULL,
-        sent_at INTEGER
-      );
-    `);
+    this.#upgradeDatabase();
     for (const name of feedNames) {
       this.#sql.exec(
         "INSERT OR IGNORE INTO feeds (name, created_at) VALUES (?, ?)",
@@ -188,6 +112,19 @@ export class CalendarStore extends DurableObject<Env> {
       );
     }
     this.#startVersion();
+  }
+
+  #upgradeDatabase(): void {
+    this.#sql.exec(
+      "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
+    );
+    const done = Number(this.#getMeta("upgrades") ?? 0);
+    upgrades.slice(done).forEach((sql, i) =>
+      this.ctx.storage.transactionSync(() => {
+        this.#sql.exec(sql);
+        this.#setMeta("upgrades", String(done + i + 1));
+      }),
+    );
   }
 
   // Tests override these.

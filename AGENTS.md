@@ -25,6 +25,7 @@ See `README.md` for project setup, and `docs/spec.md` for how the site works and
 Things that are easy to break:
 
 - **Durable Object work must be split into small steps,** with `#stepSaved()` between them. The free plan might limit each run to 10 ms of CPU time.
+- **To change a database, never edit the SQL that created it,** because existing databases won't run it again. Add a step to `src/worker/upgrades.ts`. The D1 history in `src/worker/history.ts` has no such steps yet, so it would need them.
 - **Never return some of a subscription's feeds without the others.** Apps would delete the missing events.
 - **Cloudflare's clock doesn't move while code is running,** so code can't time itself.
 - **`dist/` isn't rebuilt automatically.** Tests and `wrangler dev` use whatever is there, but `npm test` and `npm run dev` build it first.
