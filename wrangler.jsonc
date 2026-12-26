@@ -7,9 +7,17 @@
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
   "preview_urls": false,
+  "assets": {
+    "directory": "dist",
+    "not_found_handling": "404-page",
+    // Everything else is a static file, which is free and always available.
+    "run_worker_first": ["/subscribe.ics", "/events/*", "/import"],
+  },
   "durable_objects": {
-    "bindings": [{ "name": "CALENDAR", "class_name": "CalendarStore" }]
+    "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CalendarStore"] }],
-  "observability": { "enabled": true }
+  "version_metadata": { "binding": "VERSION" },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true },
 }

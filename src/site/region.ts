@@ -1,0 +1,209 @@
+import {
+  Calendar,
+  type EventApi,
+  type EventContentArg,
+} from "@fullcalendar/core";
+import dayGrid from "@fullcalendar/daygrid";
+
+import type { RegionEvents } from "../api.ts";
+
+const HOUR = 60 * 60 * 1000;
+
+const element = document.querySelector<HTMLElement>("#calendar")!;
+const status = document.querySelector<HTMLElement>("#status")!;
+const region = element.dataset.region!;
+const eventsUrl = `/events/${region}.json`;
+
+const calendar = new Calendar(element, {
+  plugins: [dayGrid],
+  initialView: "dayGridMonth",
+  firstDay: 1,
+  // Events are in UK time, wherever the visitor is, so "now" should be too.
+  now: () =>
+    new Date()
+      .toLocaleString("sv-SE", { timeZone: "Europe/London" })
+      .replace(" ", "T"),
+  eventDisplay: "block",
+  eventClassNames: classNamesForEvent,
+  displayEventTime: false,
+  height: "100%",
+  headerToolbar: {
+    start: "title",
+    end: "subscribe today prev,next",
+  },
+  customButtons: {
+    subscribe: {
+      text: "subscribe to\ncalendar",
+      click: () => location.assign(`/${region}/subscribe`),
+    },
+  },
+  titleFormat: ({ date }) => {
+    // Short enough for phones. toLocaleString can return "Sept".
+    const month = date.marker
+      .toLocaleString("en", { month: "short", timeZone: "UTC" })
+      .slice(0, 3);
+    return `${month} ’${date.marker.getUTCFullYear() % 100}`;
+  },
+  eventClick: (info) => {
+    // Don't navigate away from the calendar.
+    info.jsEvent.preventDefault();
+    if (info.event.url) window.open(info.event.url, "_blank");
+  },
+});
+calendar.render();
+
+// Reading every event is slow, and they don't change while drawing a month.
+let visibleEvents: { start: Date; events: EventApi[] } | undefined;
+
+function getVisibleEvents({ view }: EventContentArg): EventApi[] {
+  const { activeStart, activeEnd } = view;
+  if (visibleEvents?.start.valueOf() !== activeStart.valueOf()) {
+    visibleEvents = {
+      start: activeStart,
+      events: view.calendar
+        .getEvents()
+        .filter(
+          ({ start, end }) =>
+            start && end && start < activeEnd && end > activeStart,
+        ),
+    };
+  }
+  return visibleEvents!.events;
+}
+
+/** Adds a class counting how many events overlap at once with the event. */
+function classNamesForEvent(arg: EventContentArg): string {
+  const { start, end } = arg.event;
+  const { activeStart, activeEnd } = arg.view;
+  const events = getVisibleEvents(arg);
+  const lastMoment = Math.min(activeEnd.valueOf(), end?.valueOf() ?? Infinity);
+
+  let most = 0;
+  const day = new Date(Math.max(activeStart.valueOf(), start?.valueOf() ?? 0));
+  day.setHours(0, 0, 0, 0);
+  while (day.valueOf() < lastMoment) {
+    const nextDay = new Date(day);
+    nextDay.setDate(day.getDate() + 1);
+    most = Math.max(
+      most,
+      events.filter((event) => event.start! < nextDay && event.end! > day)
+        .length,
+    );
+    day.setTime(nextDay.valueOf());
+  }
+  return `up-to-${most - 1}-overlapping-events`;
+}
+
+function showEvents({ feeds }: RegionEvents): void {
+  calendar.batchRendering(() => {
+    visibleEvents = undefined;
+    for (const source of calendar.getEventSources()) source.remove();
+    for (const { name, color, textColor, events } of feeds) {
+      calendar.addEventSource({
+        id: name,
+        color,
+        textColor,
+        events,
+      });
+    }
+  });
+}
+
+const formatList = (names: string[]) =>
+  new Intl.ListFormat("en-GB").format(names);
+
+/** Says if any events are missing or old, once we've tried to refresh them. */
+function showProblems(feeds: RegionEvents["feeds"]): void {
+  const now = Date.now();
+  const missing = feeds.filter((feed) => !feed.checked);
+  const old = feeds.filter(
+    (feed) => feed.checked && now - Date.parse(feed.checked) > HOUR,
+  );
+
+  const messages: (string | Node)[][] = [];
+  if (missing.length === feeds.length) {
+    messages.push(["Sorry, we couldn’t load any events."]);
+  } else if (missing.length) {
+    const warning = document.createElement("strong");
+    warning.textContent = "Some events are missing.";
+    const names = formatList(missing.map((feed) => feed.label));
+    messages.push([warning, ` We couldn’t load events from ${names}.`]);
+  }
+  if (messages.length) messages[0].push(" Please try again later.");
+  if (old.length) {
+    const oldest = new Date(
+      Math.min(...old.map((feed) => Date.parse(feed.checked!))),
+    );
+    const isToday = now - oldest.valueOf() < 12 * HOUR;
+    const time = oldest.toLocaleString("en-GB", {
+      timeZone: "Europe/London",
+      hour: "2-digit",
+      minute: "2-digit",
+      ...(!isToday && { day: "numeric", month: "long" }),
+    });
+    const names =
+      old.length < feeds.length
+        ? ` for ${formatList(old.map((feed) => feed.label))}`
+        : "";
+    messages.push([
+      `Showing events from ${time}${names}. Newer changes might be missing.`,
+    ]);
+  }
+  showMessages(messages);
+}
+
+function showMessages(messages: (string | Node)[][]): void {
+  status.replaceChildren(
+    ...messages.map((content) => {
+      const message = document.createElement("p");
+      message.className = "message";
+      message.append("⚠️ ", ...content);
+      return message;
+    }),
+  );
+  calendar.updateSize();
+}
+
+let version: string | undefined;
+
+async function load(url: string): Promise<RegionEvents> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Status ${response.status}`);
+  const data: RegionEvents = await response.json();
+  if (data.version !== version) {
+    version = data.version;
+    showEvents(data);
+  }
+  return data;
+}
+
+let refreshedAt = 0;
+
+/** Asks the server to get the latest events, and shows any changes. */
+async function refresh(): Promise<void> {
+  refreshedAt = Date.now();
+  try {
+    const query = new URLSearchParams({ refresh: version ?? "" });
+    showProblems((await load(`${eventsUrl}?${query}`)).feeds);
+  } catch (error) {
+    console.error(error);
+    showMessages([
+      version
+        ? ["We couldn’t check for new events. Please try again later."]
+        : ["Sorry, we couldn’t load any events. Please try again later."],
+    ]);
+  }
+}
+
+// Show what the server already has straight away, then check for changes.
+try {
+  await load(eventsUrl);
+} catch (error) {
+  console.error(error);
+}
+await refresh();
+
+// Check again when someone comes back to a tab they left open.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - refreshedAt > 60_000) void refresh();
+});

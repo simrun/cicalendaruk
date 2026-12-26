@@ -1,22 +1,230 @@
-import { DurableObject } from "cloudflare:workers";
+import {
+  feedNames,
+  feeds,
+  findSubscription,
+  regionConfig,
+  regions,
+  type FeedName,
+  type RegionName,
+} from "../config.ts";
+import type { Env } from "./env.ts";
+import { isCompleteCalendar } from "./ics.ts";
+import type { CalendarStore } from "./store.ts";
 
-interface Env {
-  CALENDAR: DurableObjectNamespace<CalendarStore>;
+export { CalendarStore } from "./store.ts";
+
+const MINUTE = 60 * 1000;
+
+type Store = DurableObjectStub<CalendarStore>;
+
+function getStore(env: Env): Store {
+  // The hint only matters the first time, when it's created.
+  return env.STORE.getByName("main", { locationHint: "weur" });
 }
 
-/** Placeholder, to find out what deploying to staging needs. */
-export class CalendarStore extends DurableObject<Env> {
-  sqliteWorks(): boolean {
-    return this.ctx.storage.sql.exec("SELECT 1 AS one").one().one === 1;
-  }
+/** Three-letter code of the Cloudflare location running this. */
+function locationOf(request: Request): string {
+  return String(request.cf?.colo ?? "unknown");
 }
 
 export default {
-  async fetch(_request, env) {
-    const store = env.CALENDAR.getByName("main");
-    return Response.json(
-      { sqliteWorks: await store.sqliteWorks() },
-      { headers: { "X-Robots-Tag": "noindex" } },
-    );
+  async fetch(request, env, ctx) {
+    const { pathname, searchParams } = new URL(request.url);
+
+    if (pathname === "/import") return importPast(request, env);
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method not allowed", { status: 405 });
+    }
+    if (pathname === "/subscribe.ics") {
+      return subscription(request, searchParams, env, ctx);
+    }
+    const region = /^\/events\/([a-z]+)\.json$/.exec(pathname)?.[1];
+    if (region && Object.hasOwn(regions, region)) {
+      return regionEvents(request, region as RegionName, searchParams, env);
+    }
+    return notFound();
+  },
+
+  async scheduled(_controller, env) {
+    const store = getStore(env);
+    // Timers don't say where they run. This is only used to avoid locations
+    // that failed recently, so it's fine to treat them as one location.
+    await refresh(env, store, feedNames, "timer", 30 * MINUTE, 3);
+    await store.tidyUp();
   },
 } satisfies ExportedHandler<Env>;
+
+function notFound(): Response {
+  return new Response("Not found", { status: 404 });
+}
+
+/**
+ * Events for a region's page. The page asks twice: first for whatever we have,
+ * which is immediate, then with ?refresh=<version>, which refreshes any feed
+ * older than a minute before replying.
+ */
+async function regionEvents(
+  request: Request,
+  region: RegionName,
+  params: URLSearchParams,
+  env: Env,
+): Promise<Response> {
+  const store = getStore(env);
+  const known = params.get("refresh");
+  if (known !== null) {
+    const names = regionConfig[region].feeds.map(({ feed }) => feed);
+    await refresh(env, store, names, locationOf(request), MINUTE);
+    if (await store.isRefreshing(names)) {
+      // Another visitor is already fetching some, so give that a chance.
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+  return new Response(await store.getRegionEvents(region, known ?? undefined), {
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+async function subscription(
+  request: Request,
+  params: URLSearchParams,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const wanted = findSubscription(params);
+  if (!wanted) return notFound();
+
+  const store = getStore(env);
+  const names = regionConfig[wanted.region].feeds
+    .map(({ feed }) => feed)
+    .filter((feed) => !wanted.without?.includes(feed));
+  // The timer should have done this, so it's only a backup.
+  const refreshing = refresh(
+    env,
+    store,
+    names,
+    locationOf(request),
+    31 * MINUTE,
+  );
+  ctx.waitUntil(refreshing);
+
+  let result = await store.getSubscription(wanted);
+  if (!result) {
+    await refreshing;
+    result = await store.getSubscription(wanted);
+  }
+  if (!result) {
+    // It must be an error. Apps could treat an incomplete calendar as meaning
+    // that the other events were deleted.
+    return new Response("Couldn't fetch calendar", {
+      status: 503,
+      headers: { "Cache-Control": "no-store", "Retry-After": "300" },
+    });
+  }
+
+  const headers = {
+    // Calendars seem to choose their own update intervals despite this.
+    "Cache-Control": "max-age=0, private, must-revalidate",
+    "Content-Type": "text/calendar; charset=utf-8",
+    ETag: `"${result.etag}"`,
+    "X-Content-Type-Options": "nosniff",
+  };
+  // Cloudflare marks ETags as weak (W/) when it compresses a response.
+  const known = (request.headers.get("If-None-Match") ?? "")
+    .split(",")
+    .map((tag) => tag.trim().replace(/^W\//, ""));
+  if (known.includes(headers.ETag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(result.body, { headers });
+}
+
+/** Refreshes whichever feeds the store chooses, if any. */
+async function refresh(
+  env: Env,
+  store: Store,
+  candidates: FeedName[],
+  location: string,
+  maxAge: number,
+  limit?: number,
+): Promise<void> {
+  const chosen = await store.chooseFeeds(candidates, location, maxAge, limit);
+  await Promise.all(
+    chosen.map(async (feed) => {
+      const text = await fetchCalendar(env, feed, location);
+      if (text === undefined) await store.fetchFailed(feed, location);
+      else await store.save(feed, text);
+    }),
+  );
+}
+
+/**
+ * Returns undefined if we don't get a complete calendar. Don't assume that every
+ * response is one: Google sometimes returns a CAPTCHA page instead, when it
+ * blocks Cloudflare's shared IP addresses.
+ */
+async function fetchCalendar(
+  env: Env,
+  feed: FeedName,
+  location: string,
+): Promise<string | undefined> {
+  // Never log the address, or an error that might include it.
+  const url = env[feeds[feed].secret];
+  if (!url) {
+    console.error(`Missing secret ${feeds[feed].secret}`);
+    return;
+  }
+  let problem = "network error or timeout";
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store",
+    });
+    const text = await response.text();
+    if (response.ok && isCompleteCalendar(text)) return text;
+    problem = `status ${response.status}, ${text.length} characters`;
+  } catch {
+    // Reported below.
+  }
+  console.error({
+    message: "Didn't get a complete calendar",
+    feed,
+    location,
+    problem,
+  });
+}
+
+/** Adds past events. See scripts/import-past-events.ts. */
+async function importPast(request: Request, env: Env): Promise<Response> {
+  const expected = env.IMPORT_TOKEN && `Bearer ${env.IMPORT_TOKEN}`;
+  const actual = request.headers.get("Authorization") ?? "";
+  if (request.method !== "POST" || !expected || !sameText(actual, expected)) {
+    return notFound();
+  }
+  const rows: unknown = await request.json();
+  const isRow = (
+    row: unknown,
+  ): row is { feed: FeedName; uid: string; ics: string } =>
+    typeof row === "object" &&
+    row !== null &&
+    "feed" in row &&
+    feedNames.includes(row.feed as FeedName) &&
+    "uid" in row &&
+    typeof row.uid === "string" &&
+    "ics" in row &&
+    typeof row.ics === "string";
+  if (!Array.isArray(rows) || rows.length > 20 || !rows.every(isRow)) {
+    return new Response("Invalid events", { status: 400 });
+  }
+  return Response.json({ added: await getStore(env).importPast(rows) });
+}
+
+/** Takes the same time wherever the difference is, so it can't be guessed. */
+function sameText(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const [x, y] = [encoder.encode(a), encoder.encode(b)];
+  return x.length === y.length && crypto.subtle.timingSafeEqual(x, y);
+}

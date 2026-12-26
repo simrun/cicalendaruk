@@ -1,11 +1,4 @@
 {
   "editor.formatOnSave": true,
-  "editor.defaultFormatter": "esbenp.prettier-vscode",
-  "prettier.requireConfig": true,
-  "editor.codeActionsOnSave": {
-    "source.fixAll": "explicit"
-  },
-  "files.associations": {
-    "*.css": "tailwindcss"
-  }
+  "editor.defaultFormatter": "esbenp.prettier-vscode"
 }

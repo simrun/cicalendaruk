@@ -1,0 +1,976 @@
+import { DurableObject } from "cloudflare:workers";
+
+import {
+  feedNames,
+  feeds,
+  regionConfig,
+  regionNames,
+  type FeedName,
+  type RegionName,
+  type Subscription,
+} from "../config.ts";
+import type { RegionEvents } from "../api.ts";
+import type { Env } from "./env.ts";
+import {
+  appendHistory,
+  createHistory,
+  type Change,
+  type HistoryRow,
+} from "./history.ts";
+import {
+  CALENDAR_FOOTER,
+  calendarHeader,
+  processEvent,
+  splitCalendar,
+} from "./ics.ts";
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** Don't refresh a feed more often than this, whoever asks. */
+const MIN_INTERVAL = MINUTE;
+/** How long to avoid using a location for a feed after it fails. */
+const BLOCKED_FOR = 15 * MINUTE;
+/** Bookwhen drops events after 3 months, which is 89 to 92 days. */
+const EXPIRES_AFTER = 85 * DAY;
+/** If a feed is still empty after this long, it's probably deliberate. */
+const TRUST_EMPTY_AFTER = 7 * DAY;
+/** Email if this many events vanish at once. */
+const MANY_EVENTS = 20;
+/** How far ahead to show repeating events, and how far back to offer. */
+const THIRTEEN_MONTHS = 396 * DAY;
+
+// Workers on the free plan get 10 ms of CPU time per request. Durable Objects
+// have been given far more, but we don't rely on that, so work is done in steps
+// that should each take a few ms, saving after each one. If Cloudflare stops us
+// partway, an alarm continues from the last step that was saved. The clock
+// doesn't advance while code is running, so we count steps instead of time.
+const EVENTS_PER_STEP = 10;
+const CHANGES_PER_STEP = 40;
+const STEPS_PER_RUN = 40;
+
+/** Rows can't exceed 2 MB, and a character can take up to 3 bytes. */
+const MAX_CHUNK = 600_000;
+
+type State = "live" | "past";
+type Format = "json" | "ics";
+
+type FeedRow = {
+  name: FeedName;
+  /** When we last got a complete copy, or null if we never have. */
+  checked_at: number | null;
+  attempted_at: number;
+  created_at: number;
+  empty_since: number | null;
+  /** 1 while saving changes, so that nobody sees half of them. */
+  saving: number;
+  time_zones: string;
+};
+
+type EventRow = {
+  feed: FeedName;
+  uid: string;
+  ics: string;
+  changed_at: number;
+  state: State;
+};
+
+type OutputRow = {
+  region: RegionName;
+  feed: FeedName;
+  format: Format;
+  state: State;
+};
+
+/**
+ * Holds every event, and decides what to refresh and when. There is only one,
+ * so nothing can conflict. It never fetches feeds, because it's in one place
+ * and Google sometimes blocks the addresses that a location uses. Workers near
+ * each visitor do that, and pass it the text.
+ */
+export class CalendarStore extends DurableObject<Env> {
+  #sql = this.ctx.storage.sql;
+  /** Makes jobs that wait for storage run one at a time. */
+  #lastJob: Promise<unknown> = Promise.resolve();
+  #historyReady = false;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.#sql.exec(`
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE IF NOT EXISTS feeds (
+        name TEXT PRIMARY KEY,
+        checked_at INTEGER,
+        attempted_at INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        empty_since INTEGER,
+        saving INTEGER NOT NULL DEFAULT 0,
+        time_zones TEXT NOT NULL DEFAULT '{}'
+      );
+      -- "past" events have left their feed for being old, but we still show
+      -- them. Events that the organiser removed are only in the history.
+      CREATE TABLE IF NOT EXISTS events (
+        feed TEXT NOT NULL,
+        uid TEXT NOT NULL,
+        ics TEXT NOT NULL,
+        changed_at INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        -- The rest is worked out from the above, and null until then.
+        json TEXT,
+        subscription_ics TEXT,
+        hidden_in TEXT,
+        last_end INTEGER,
+        continues INTEGER,
+        PRIMARY KEY (feed, uid)
+      );
+      CREATE INDEX IF NOT EXISTS events_by_state ON events (feed, state);
+      -- Events of each feed joined together, ready to send.
+      CREATE TABLE IF NOT EXISTS outputs (
+        region TEXT NOT NULL,
+        feed TEXT NOT NULL,
+        format TEXT NOT NULL,
+        state TEXT NOT NULL,
+        chunk INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        PRIMARY KEY (region, feed, format, state, chunk)
+      );
+      -- Work to do.
+      CREATE TABLE IF NOT EXISTS todo_events (
+        feed TEXT NOT NULL,
+        uid TEXT NOT NULL,
+        PRIMARY KEY (feed, uid)
+      ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS todo_outputs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        region TEXT NOT NULL,
+        feed TEXT NOT NULL,
+        format TEXT NOT NULL,
+        state TEXT NOT NULL,
+        UNIQUE (region, feed, format, state)
+      );
+      -- Changes that aren't in the permanent history yet.
+      CREATE TABLE IF NOT EXISTS outbox (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        feed TEXT NOT NULL,
+        uid TEXT NOT NULL,
+        change TEXT NOT NULL,
+        ics TEXT
+      );
+      CREATE TABLE IF NOT EXISTS failures (
+        location TEXT NOT NULL,
+        feed TEXT NOT NULL,
+        until INTEGER NOT NULL,
+        PRIMARY KEY (location, feed)
+      );
+      CREATE TABLE IF NOT EXISTS alerts (
+        problem TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        raised_at INTEGER NOT NULL,
+        sent_at INTEGER
+      );
+    `);
+    for (const name of feedNames) {
+      this.#sql.exec(
+        "INSERT OR IGNORE INTO feeds (name, created_at) VALUES (?, ?)",
+        name,
+        this.now(),
+      );
+    }
+    this.#startVersion();
+  }
+
+  // Tests override these.
+  protected now(): number {
+    return Date.now();
+  }
+  protected async onStepSaved(): Promise<void> {}
+  protected async sendEmail(subject: string, text: string): Promise<boolean> {
+    const { EMAIL, ALERTS_FROM, ALERTS_TO } = this.env;
+    if (!EMAIL || !ALERTS_FROM || !ALERTS_TO) return false;
+    await EMAIL.send({
+      from: { email: ALERTS_FROM, name: "CI Calendar UK" },
+      to: ALERTS_TO.split(",").map((address) => address.trim()),
+      subject,
+      text,
+    });
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reading
+
+  /** Events for a region's page, as JSON. See RegionEvents. */
+  getRegionEvents(region: RegionName, knownVersion?: string): string {
+    const parts = regionConfig[region].feeds.map(({ feed }) => ({
+      feed,
+      ...this.#output(region, feed, "json"),
+    }));
+    const version = parts.map((part) => part.hash).join("-");
+    const entries = parts.map(({ feed, body }) => {
+      const { label, color, ...rest } = feeds[feed];
+      const checked = this.#feed(feed).checked_at;
+      const details: RegionEvents["feeds"][number] = {
+        name: feed,
+        label,
+        color,
+        ...("textColor" in rest && { textColor: rest.textColor }),
+        checked:
+          body === undefined || !checked
+            ? null
+            : new Date(checked).toISOString(),
+      };
+      const json = JSON.stringify(details);
+      if (version === knownVersion) return json;
+      return `${json.slice(0, -1)},"events":[${body ?? ""}]}`;
+    });
+    return `{"version":"${version}","feeds":[${entries.join()}]}`;
+  }
+
+  /**
+   * Returns null if we've never had a copy of one of the feeds. Never leave a
+   * feed out, since calendar apps would think that its events were deleted.
+   */
+  getSubscription({
+    region,
+    calendarName,
+    without,
+  }: Subscription): { body: string; etag: string } | null {
+    const bodies: string[] = [];
+    const hashes: string[] = [];
+    const timeZones: Record<string, string> = {};
+    for (const { feed } of regionConfig[region].feeds) {
+      if (without?.includes(feed)) continue;
+      const { body, hash } = this.#output(region, feed, "ics");
+      if (body === undefined) return null;
+      bodies.push(body);
+      hashes.push(hash);
+      Object.assign(timeZones, JSON.parse(this.#feed(feed).time_zones));
+    }
+    const text = bodies.join("");
+    const used = Object.keys(timeZones)
+      .sort()
+      .filter((id) => text.includes(`TZID=${id}`))
+      .map((id) => timeZones[id]);
+    return {
+      body: calendarHeader(calendarName, used) + text + CALENDAR_FOOTER,
+      etag: hashes.join("-"),
+    };
+  }
+
+  #output(
+    region: RegionName,
+    feed: FeedName,
+    format: Format,
+  ): { body?: string; hash: string } {
+    const rows = this.#sql
+      .exec<{ state: State; body: string; hash: string }>(
+        `SELECT state, body, hash FROM outputs
+          WHERE region = ? AND feed = ? AND format = ? ORDER BY state, chunk`,
+        region,
+        feed,
+        format,
+      )
+      .toArray();
+    const ready = (["live", "past"] as const).every((state) =>
+      rows.some((row) => row.state === state),
+    );
+    if (!ready) return { hash: "0" };
+    const bodies = rows.map((row) => row.body).filter(Boolean);
+    return {
+      body: bodies.join(format === "json" ? "," : ""),
+      hash: rows.map((row) => row.hash).join(""),
+    };
+  }
+
+  #feed(name: FeedName): FeedRow {
+    return this.#sql
+      .exec<FeedRow>("SELECT * FROM feeds WHERE name = ?", name)
+      .one();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Refreshing
+
+  /**
+   * Chooses which feeds the caller should fetch, most out of date first. It
+   * must then call either `save` or `fetchFailed` for each.
+   *
+   * @param location Where the caller is, such as "LHR".
+   * @param maxAge Only choose feeds that we last got longer ago than this.
+   */
+  chooseFeeds(
+    candidates: FeedName[],
+    location: string,
+    maxAge: number,
+    limit = Infinity,
+  ): FeedName[] {
+    const now = this.now();
+    const chosen = this.#sql
+      .exec<{ name: FeedName }>(
+        `SELECT name FROM feeds
+          WHERE name IN (SELECT value FROM json_each(?))
+            AND attempted_at <= ?
+            AND (checked_at IS NULL OR checked_at <= ?)
+            AND name NOT IN
+              (SELECT feed FROM failures WHERE location = ? AND until > ?)
+          ORDER BY checked_at`,
+        JSON.stringify(candidates),
+        now - MIN_INTERVAL,
+        now - maxAge,
+        location,
+        now,
+      )
+      .toArray()
+      .map(({ name }) => name)
+      .slice(0, limit);
+    for (const name of chosen) {
+      this.#sql.exec(
+        "UPDATE feeds SET attempted_at = ? WHERE name = ?",
+        now,
+        name,
+      );
+    }
+    return chosen;
+  }
+
+  /** Whether another caller is refreshing any of these feeds right now. */
+  isRefreshing(candidates: FeedName[]): boolean {
+    return candidates.some((name) => {
+      const { attempted_at, checked_at } = this.#feed(name);
+      return (
+        attempted_at > this.now() - 10 * SECOND &&
+        attempted_at > (checked_at ?? 0)
+      );
+    });
+  }
+
+  /** Lets another location try straight away. */
+  fetchFailed(feed: FeedName, location: string): void {
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO failures (location, feed, until) VALUES (?, ?, ?)",
+      location,
+      feed,
+      this.now() + BLOCKED_FOR,
+    );
+    this.#sql.exec("UPDATE feeds SET attempted_at = 0 WHERE name = ?", feed);
+  }
+
+  /** Saves a complete calendar that the caller fetched. */
+  save(feed: FeedName, text: string): Promise<void> {
+    return this.#oneAtATime(async () => {
+      await this.#saveChanges(feed, text);
+      await this.#work();
+    });
+  }
+
+  async #saveChanges(feed: FeedName, text: string): Promise<void> {
+    const now = this.now();
+    const { events, timeZones } = splitCalendar(text);
+
+    const added: string[] = [];
+    const changed: string[] = [];
+    const missing = new Set<string>();
+    const known = new Set<string>();
+    for (const row of this.#sql.exec<{ uid: string; ics: string }>(
+      "SELECT uid, ics FROM events WHERE feed = ? AND state = 'live'",
+      feed,
+    )) {
+      known.add(row.uid);
+      const ics = events.get(row.uid);
+      if (ics === undefined) missing.add(row.uid);
+      else if (ics !== row.ics) changed.push(row.uid);
+    }
+    for (const uid of events.keys()) if (!known.has(uid)) added.push(uid);
+
+    const { returned } = this.#sql
+      .exec<{ returned: number }>(
+        `SELECT count(*) AS returned FROM events
+          WHERE feed = ? AND state = 'past'
+            AND uid IN (SELECT value FROM json_each(?))`,
+        feed,
+        JSON.stringify(added),
+      )
+      .one();
+
+    const expired: string[] = [];
+    let removed: string[] = [];
+    for (const uid of missing) {
+      const isOld = this.#lastEnd(feed, uid) < now - EXPIRES_AFTER;
+      if (feeds[feed].source === "bookwhen" && isOld) expired.push(uid);
+      else removed.push(uid);
+    }
+
+    // An empty feed is more likely to be broken than for every event to have
+    // been cancelled, so keep showing them for a while.
+    let emptySince: number | null = null;
+    if (events.size === 0 && removed.length > 0) {
+      emptySince = this.#feed(feed).empty_since ?? now;
+      this.#raise(
+        `empty:${feed}`,
+        `Every event vanished from ${feed}`,
+        `The ${feed} feed no longer has any events. That's probably a fault, so the site is still showing the ${removed.length} it had. If the feed is still empty after 7 days, the site will hide them.`,
+      );
+      if (now - emptySince < TRUST_EMPTY_AFTER) removed = [];
+    } else {
+      this.#resolve(`empty:${feed}`);
+      if (removed.length >= MANY_EVENTS) {
+        this.#raise(
+          `vanished:${feed}:${new Date(now).toISOString()}`,
+          `${removed.length} events vanished from ${feed}`,
+          `${removed.length} events disappeared at once from the ${feed} feed, so the site has hidden them. If that was a mistake, they can be restored from the history database.`,
+        );
+      }
+    }
+
+    const changes = [
+      ...added.map((uid) => [uid, "added"] as const),
+      ...changed.map((uid) => [uid, "changed"] as const),
+      ...expired.map((uid) => [uid, "expired"] as const),
+      ...removed.map((uid) => [uid, "removed"] as const),
+    ];
+    if (changes.length > CHANGES_PER_STEP) {
+      this.#sql.exec("UPDATE feeds SET saving = 1 WHERE name = ?", feed);
+    }
+    for (let i = 0; i < changes.length; i += CHANGES_PER_STEP) {
+      this.ctx.storage.transactionSync(() => {
+        for (const [uid, change] of changes.slice(i, i + CHANGES_PER_STEP)) {
+          this.#apply(feed, uid, change, events.get(uid) ?? null, now);
+        }
+      });
+      // If we're stopped after this, the next refresh finds the other changes.
+      if (i + CHANGES_PER_STEP < changes.length) await this.#stepSaved();
+    }
+    this.ctx.storage.transactionSync(() => {
+      this.#sql.exec(
+        `UPDATE feeds SET checked_at = ?, empty_since = ?, saving = 0,
+          time_zones = ? WHERE name = ?`,
+        now,
+        emptySince,
+        JSON.stringify(timeZones),
+        feed,
+      );
+      if (changes.length || !this.#hasOutputs(feed)) {
+        // When an event moves between these, add it before removing it.
+        this.#queueOutputs(
+          feed,
+          returned > 0 ? ["live", "past"] : ["past", "live"],
+        );
+      }
+      this.#resolve(`stale:${feed}`);
+    });
+    console.log({
+      message: "Saved feed",
+      feed,
+      events: events.size,
+      added: added.length,
+      changed: changed.length,
+      expired: expired.length,
+      removed: removed.length,
+    });
+  }
+
+  #apply(
+    feed: FeedName,
+    uid: string,
+    change: Change,
+    ics: string | null,
+    now: number,
+  ): void {
+    if (change === "removed") {
+      this.#sql.exec(
+        "DELETE FROM events WHERE feed = ? AND uid = ?",
+        feed,
+        uid,
+      );
+      this.#sql.exec(
+        "DELETE FROM todo_events WHERE feed = ? AND uid = ?",
+        feed,
+        uid,
+      );
+    } else if (change === "expired") {
+      this.#sql.exec(
+        "UPDATE events SET state = 'past' WHERE feed = ? AND uid = ?",
+        feed,
+        uid,
+      );
+    } else {
+      this.#sql.exec(
+        `INSERT INTO events (feed, uid, ics, changed_at, state)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT DO UPDATE SET ics = excluded.ics,
+            changed_at = excluded.changed_at, state = excluded.state`,
+        feed,
+        uid,
+        ics,
+        now,
+        change === "imported" ? "past" : "live",
+      );
+      this.#sql.exec(
+        "INSERT OR IGNORE INTO todo_events (feed, uid) VALUES (?, ?)",
+        feed,
+        uid,
+      );
+    }
+    this.#sql.exec(
+      `INSERT INTO outbox (id, at, feed, uid, change, ics)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      crypto.randomUUID(),
+      new Date(now).toISOString(),
+      feed,
+      uid,
+      change,
+      ics,
+    );
+  }
+
+  /** When an event finishes, even if we haven't processed it yet. */
+  #lastEnd(feed: FeedName, uid: string): number {
+    const row = this.#sql
+      .exec<EventRow & { last_end: number | null; todo: number }>(
+        `SELECT *, EXISTS (SELECT 1 FROM todo_events AS todo
+            WHERE todo.feed = events.feed AND todo.uid = events.uid) AS todo
+          FROM events WHERE feed = ? AND uid = ?`,
+        feed,
+        uid,
+      )
+      .one();
+    if (row.last_end !== null && !row.todo) return row.last_end;
+    try {
+      return processEvent(row.ics, feed, row.changed_at, this.#horizon())
+        .lastEnd;
+    } catch {
+      return Infinity;
+    }
+  }
+
+  /**
+   * Adds past events that have already left their feed, skipping any we have.
+   * Returns how many it added.
+   */
+  importPast(
+    rows: { feed: FeedName; uid: string; ics: string }[],
+  ): Promise<number> {
+    return this.#oneAtATime(async () => {
+      let added = 0;
+      this.ctx.storage.transactionSync(() => {
+        for (const { feed, uid, ics } of rows) {
+          const { exists } = this.#sql
+            .exec<{ exists: number }>(
+              `SELECT EXISTS (SELECT 1 FROM events
+                WHERE feed = ? AND uid = ?) AS "exists"`,
+              feed,
+              uid,
+            )
+            .one();
+          if (exists) continue;
+          this.#apply(feed, uid, "imported", ics, this.now());
+          this.#queueOutputs(feed, ["past"]);
+          added++;
+        }
+      });
+      await this.#work();
+      return added;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Processing
+
+  #horizon(): number {
+    return this.now() + THIRTEEN_MONTHS;
+  }
+
+  /**
+   * Processes every event again after each deployment, in case the code, the
+   * filters or the regions changed.
+   */
+  #startVersion(): void {
+    const version = this.env.VERSION.id;
+    if (this.#getMeta("version") === version) return;
+    this.ctx.storage.transactionSync(() => {
+      this.#sql.exec(
+        "INSERT OR IGNORE INTO todo_events SELECT feed, uid FROM events",
+      );
+      this.#sql.exec(
+        `DELETE FROM outputs WHERE region || ' ' || feed NOT IN
+          (SELECT value FROM json_each(?))`,
+        JSON.stringify(
+          regionNames.flatMap((region) =>
+            regionConfig[region].feeds.map(({ feed }) => `${region} ${feed}`),
+          ),
+        ),
+      );
+      for (const feed of feedNames) {
+        if (this.#feed(feed).checked_at !== null) {
+          this.#queueOutputs(feed, ["past", "live"]);
+        }
+      }
+      this.#setMeta("version", version);
+    });
+  }
+
+  #queueOutputs(feed: FeedName, states: State[]): void {
+    for (const state of states) {
+      for (const region of regionNames) {
+        if (!regionConfig[region].feeds.some((f) => f.feed === feed)) continue;
+        for (const format of ["json", "ics"] satisfies Format[]) {
+          this.#sql.exec(
+            `INSERT OR IGNORE INTO todo_outputs (region, feed, format, state)
+              VALUES (?, ?, ?, ?)`,
+            region,
+            feed,
+            format,
+            state,
+          );
+        }
+      }
+    }
+  }
+
+  #hasOutputs(feed: FeedName): boolean {
+    return (
+      this.#sql
+        .exec("SELECT 1 FROM outputs WHERE feed = ? LIMIT 1", feed)
+        .toArray().length > 0
+    );
+  }
+
+  /** Does any outstanding work, one saved step at a time. */
+  async #work(): Promise<void> {
+    if (this.#nextStep()) {
+      // In case we're stopped partway.
+      await this.ctx.storage.setAlarm(Date.now() + 30 * SECOND);
+      for (let i = 0; i < STEPS_PER_RUN; i++) {
+        const step = this.#nextStep();
+        if (!step) break;
+        await step();
+        await this.#stepSaved();
+      }
+    }
+    await this.#scheduleAlarm();
+  }
+
+  async #stepSaved(): Promise<void> {
+    // Without this, writes would be saved together at the end.
+    await this.ctx.storage.sync();
+    await this.onStepSaved();
+  }
+
+  #nextStep(): (() => void | Promise<void>) | undefined {
+    const events = this.#sql
+      .exec<EventRow>(
+        `SELECT events.feed, events.uid, ics, changed_at, events.state
+          FROM (SELECT * FROM todo_events LIMIT ?) JOIN events USING (feed, uid)`,
+        EVENTS_PER_STEP,
+      )
+      .toArray();
+    if (events.length) return () => this.#processEvents(events);
+
+    // Don't replace what we have until all of a feed's changes are ready.
+    const [output] = this.#sql
+      .exec<OutputRow>(
+        `SELECT region, feed, format, state FROM todo_outputs
+          JOIN feeds ON feeds.name = feed WHERE NOT saving ORDER BY id LIMIT 1`,
+      )
+      .toArray();
+    if (output) return () => this.#buildOutput(output);
+  }
+
+  #processEvents(rows: EventRow[]): void {
+    this.ctx.storage.transactionSync(() => {
+      for (const { feed, uid, ics, changed_at } of rows) {
+        try {
+          const result = processEvent(ics, feed, changed_at, this.#horizon());
+          const hiddenIn = regionNames.filter((region) =>
+            regionConfig[region].feeds.some(
+              (f) => f.feed === feed && f.filter && !f.filter(result.event),
+            ),
+          );
+          this.#sql.exec(
+            `UPDATE events SET json = ?, subscription_ics = ?, hidden_in = ?,
+              last_end = ?, continues = ? WHERE feed = ? AND uid = ?`,
+            // Without the [], ready to join to others.
+            JSON.stringify(result.occurrences).slice(1, -1),
+            result.ics,
+            JSON.stringify(hiddenIn),
+            result.lastEnd,
+            Number(result.continues),
+            feed,
+            uid,
+          );
+        } catch (error) {
+          // Carry on showing the previous version, if there is one.
+          console.error("Couldn't process an event", feed, uid, error);
+          this.#raise(
+            `unreadable:${feed}:${uid}`,
+            `An event in ${feed} couldn't be read`,
+            `The site couldn't understand an event in the ${feed} feed, so it's missing or out of date. Its ID is ${uid}.`,
+          );
+        }
+        this.#sql.exec(
+          "DELETE FROM todo_events WHERE feed = ? AND uid = ?",
+          feed,
+          uid,
+        );
+      }
+    });
+  }
+
+  async #buildOutput({
+    region,
+    feed,
+    format,
+    state,
+  }: OutputRow): Promise<void> {
+    const column = format === "json" ? "json" : "subscription_ics";
+    // Calendar apps only get recent events, but the website shows everything.
+    const cutoff =
+      format === "json" ? -Number.MAX_SAFE_INTEGER : this.#cutoff();
+    const parts = this.#sql
+      .exec<{ text: string }>(
+        `SELECT ${column} AS text FROM events
+          WHERE feed = ? AND state = ? AND ${column} <> '' AND last_end >= ?
+            AND NOT EXISTS (SELECT 1 FROM json_each(hidden_in) WHERE value = ?)
+          ORDER BY uid`,
+        feed,
+        state,
+        cutoff,
+        region,
+      )
+      .toArray()
+      .map(({ text }) => text);
+
+    const separator = format === "json" ? "," : "";
+    const chunks: string[] = [];
+    let current: string[] = [];
+    let length = 0;
+    for (const part of parts) {
+      if (length + part.length > MAX_CHUNK && current.length) {
+        chunks.push(current.join(separator));
+        current = [];
+        length = 0;
+      }
+      current.push(part);
+      length += part.length;
+    }
+    chunks.push(current.join(separator));
+
+    const hashes = await Promise.all(chunks.map(hash));
+    this.ctx.storage.transactionSync(() => {
+      this.#sql.exec(
+        `DELETE FROM outputs WHERE region = ? AND feed = ? AND format = ?
+          AND state = ?`,
+        region,
+        feed,
+        format,
+        state,
+      );
+      chunks.forEach((body, i) =>
+        this.#sql.exec(
+          "INSERT INTO outputs VALUES (?, ?, ?, ?, ?, ?, ?)",
+          region,
+          feed,
+          format,
+          state,
+          i,
+          body,
+          hashes[i],
+        ),
+      );
+      this.#sql.exec(
+        `DELETE FROM todo_outputs WHERE region = ? AND feed = ? AND format = ?
+          AND state = ?`,
+        region,
+        feed,
+        format,
+        state,
+      );
+    });
+  }
+
+  /** Only changes once a day, so that subscriptions stay the same between. */
+  #cutoff(): number {
+    return Math.floor(this.now() / DAY) * DAY - THIRTEEN_MONTHS;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Regular jobs
+
+  /** Called by the timer, every few minutes. */
+  tidyUp(): Promise<void> {
+    return this.#oneAtATime(async () => {
+      const now = this.now();
+      this.#sql.exec("DELETE FROM failures WHERE until <= ?", now);
+
+      const today = new Date(now).toISOString().slice(0, 10);
+      if (this.#getMeta("day") !== today) {
+        this.ctx.storage.transactionSync(() => {
+          this.#sql.exec(
+            `INSERT OR IGNORE INTO todo_events
+              SELECT feed, uid FROM events WHERE continues = 1`,
+          );
+          for (const feed of feedNames) {
+            if (this.#hasOutputs(feed)) {
+              this.#queueOutputs(feed, ["past", "live"]);
+            }
+          }
+          this.#setMeta("day", today);
+        });
+      }
+
+      for (const { name, checked_at, created_at } of this.#sql
+        .exec<FeedRow>("SELECT * FROM feeds")
+        .toArray()) {
+        if (!feedNames.includes(name)) continue;
+        if (now - (checked_at ?? created_at) < DAY) continue;
+        this.#raise(
+          `stale:${name}`,
+          `${name} hasn't updated for a day`,
+          `The site hasn't been able to fetch the ${name} feed for 24 hours, so it's showing an old copy.`,
+        );
+      }
+
+      const [oldest] = this.#sql
+        .exec<{ at: string }>("SELECT at FROM outbox ORDER BY sequence LIMIT 1")
+        .toArray();
+      if (oldest && now - Date.parse(oldest.at) > HOUR) {
+        this.#raise(
+          "history",
+          "Event history isn't being saved",
+          "Changes to events aren't reaching the history database. They're queued, so nothing has been lost, but this needs fixing.",
+        );
+      } else if (!oldest) {
+        this.#resolve("history");
+      }
+
+      await this.#work();
+    });
+  }
+
+  async #scheduleAlarm(): Promise<void> {
+    const waiting = this.#sql
+      .exec<{ history: number; emails: number }>(
+        `SELECT EXISTS (SELECT 1 FROM outbox) AS history,
+          EXISTS (SELECT 1 FROM alerts WHERE sent_at IS NULL) AS emails`,
+      )
+      .one();
+    if (this.#nextStep() || waiting.history || waiting.emails) {
+      await this.ctx.storage.setAlarm(Date.now());
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  override alarm(): Promise<void> {
+    return this.#oneAtATime(async () => {
+      // Cloudflare gives up on an alarm that fails several times, so always set
+      // another one first. It's cancelled if we finish everything.
+      await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+      await this.#work();
+      if (this.#nextStep()) return;
+      const finished = [await this.#saveHistory(), await this.#sendAlerts()];
+      if (finished.every(Boolean)) await this.#scheduleAlarm();
+      else await this.ctx.storage.setAlarm(Date.now() + 5 * MINUTE);
+    });
+  }
+
+  /** Copies changes to the history. Returns false if it should wait. */
+  async #saveHistory(): Promise<boolean> {
+    const rows = this.#sql
+      .exec<HistoryRow & { sequence: number }>(
+        "SELECT * FROM outbox ORDER BY sequence LIMIT 40",
+      )
+      .toArray();
+    if (!rows.length) return true;
+    if (!this.env.HISTORY) return false;
+    try {
+      if (!this.#historyReady) await createHistory(this.env.HISTORY);
+      this.#historyReady = true;
+      await appendHistory(this.env.HISTORY, rows);
+    } catch (error) {
+      console.error("Couldn't save history", error);
+      return false;
+    }
+    this.#sql.exec(
+      "DELETE FROM outbox WHERE sequence <= ?",
+      rows.at(-1)!.sequence,
+    );
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Alerts
+
+  /** Emails maintainers, unless they've already been told of this problem. */
+  #raise(problem: string, subject: string, body: string): void {
+    this.#sql.exec(
+      `INSERT OR IGNORE INTO alerts (problem, subject, body, raised_at)
+        VALUES (?, ?, ?, ?)`,
+      problem,
+      subject,
+      body,
+      this.now(),
+    );
+  }
+
+  /** If the problem comes back after this, it sends another email. */
+  #resolve(problem: string): void {
+    this.#sql.exec("DELETE FROM alerts WHERE problem = ?", problem);
+  }
+
+  async #sendAlerts(): Promise<boolean> {
+    const alerts = this.#sql
+      .exec<{ problem: string; subject: string; body: string }>(
+        "SELECT * FROM alerts WHERE sent_at IS NULL LIMIT 10",
+      )
+      .toArray();
+    for (const { problem, subject, body } of alerts) {
+      try {
+        if (!(await this.sendEmail(subject, body))) return false;
+      } catch (error) {
+        console.error("Couldn't send an alert", error);
+        return false;
+      }
+      this.#sql.exec(
+        "UPDATE alerts SET sent_at = ? WHERE problem = ?",
+        this.now(),
+        problem,
+      );
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+
+  #oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+    const result = this.#lastJob.then(job);
+    this.#lastJob = result.catch(() => {});
+    return result;
+  }
+
+  #getMeta(key: string): string | undefined {
+    return this.#sql
+      .exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)
+      .toArray()[0]?.value;
+  }
+
+  #setMeta(key: string, value: string): void {
+    this.#sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", key, value);
+  }
+}
+
+async function hash(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(digest, 0, 5)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
