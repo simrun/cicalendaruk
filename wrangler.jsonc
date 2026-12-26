@@ -17,6 +17,13 @@
     "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CalendarStore"] }],
+  "d1_databases": [
+    {
+      "binding": "HISTORY",
+      "database_name": "cicalendaruk-history-staging",
+      "database_id": "7a77ebe7-a48a-4956-aad1-b8eeaf2e6ad6"
+    }
+  ],
   "version_metadata": { "binding": "VERSION" },
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true },
