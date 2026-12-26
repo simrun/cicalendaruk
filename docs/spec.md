@@ -14,7 +14,7 @@ As of 26 December 2026, **none of this is built**, except the Compression Rule. 
 | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | Next.js on Pages, with 759 npm packages                                                                                                           | Plain TypeScript on Workers, with few packages   |
 | Every visit and subscription fetches from Google or Bookwhen                                                                                      | Serve a stored copy, refreshed in the background |
-| If Google blocks us, events are missing                                                                                                           | Show the last good copy                          |
+| If Google blocks the Cloudflare IP address we're using, events are missing                                                                        | Show the last good copy                          |
 | London subscriptions are merged by [an Apps Script](https://github.com/johnmellor/GAS-ICS-Sync), which can delete events if it can't fetch a feed | Merge all regions ourselves                      |
 | Bookwhen events disappear after about 3 months, except in the merged London calendar                                                              | Keep every event forever                         |
 | The browser parses ICS files                                                                                                                      | The browser gets a short JSON list               |
@@ -23,7 +23,7 @@ As of 26 December 2026, **none of this is built**, except the Compression Rule. 
 ## Goals
 
 1. **Little maintenance.** Volunteers run this with little spare time. Security updates should need no attention.
-2. **Events are always shown**, even when Google or Bookwhen blocks us.
+2. **Events are always shown**, even when Google or Bookwhen blocks the Cloudflare location handling a request. This isn't aimed at us: Cloudflare customers share IP addresses, so other customers' scraping or attacks can get an address we're using blocked.
 3. **Organisers see their edits almost immediately.**
 4. **No event history is lost.**
 5. **Free to run**, comfortably within Cloudflare's free plan.
@@ -48,7 +48,7 @@ flowchart TD
     worker --> users
 ```
 
-- **The Worker fetches; the Durable Object doesn't.** Google blocks some of Cloudflare's shared IP addresses, in bursts, and different Cloudflare locations have different addresses. A Durable Object runs in one place, so if that place were blocked, everything would be. The Worker runs near each visitor.
+- **The Worker fetches; the Durable Object doesn't.** Google blocks some of Cloudflare's shared IP addresses, in bursts, because of what other customers do with them. Different Cloudflare locations have different addresses, so usually only some are blocked. A Durable Object runs in one place, so if that place were blocked, everything would be. The Worker runs near each visitor.
 - **There is one Durable Object**, so one place decides which feeds need refreshing and nothing can conflict. Traffic is far below what one can handle.
 - **Pages are static files**, which are free and keep working if the Worker's daily limit is reached.
 
@@ -213,7 +213,7 @@ type Filter = (event: CalendarEvent) => boolean; // true = show
 - **For development:** TypeScript, Wrangler and test tools. Node only runs builds and tests; Cloudflare maintains what runs in production.
 - **Dependabot updates merge and deploy by themselves when all tests pass.** The tests are therefore the only safety net, so treat gaps in them as production risks.
 - **Failed updates should email the maintainers, and need dealing with within 90 days.** Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
-- **Wait a few days before taking new releases,** except security fixes, since malicious releases are usually caught quickly **(proposed)**.
+- **Wait a few days before taking new releases,** except security fixes, since malicious releases are usually caught quickly.
 
 ## Tests
 

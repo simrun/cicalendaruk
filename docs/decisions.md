@@ -157,3 +157,9 @@ Claude, for John, added that events are hidden if the feed is still empty after 
 26 December 2026 · John
 
 The spec had its own list, with a test to check that it matched the code. One list, with comments saying never to remove entries and to check before adding them, is simpler.
+
+## 25. Wait a few days before taking new dependency releases
+
+26 December 2026 · Claude proposed, John agreed
+
+Updates deploy without review, and malicious releases are usually caught quickly. Security fixes don't wait.
