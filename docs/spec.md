@@ -147,16 +147,16 @@ D1 can only be restored to points in the last 7 days on the free plan, so an occ
 
 ## When events disappear
 
-| What happened                                   | What we do                                                                                                                                       |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A Bookwhen event vanishes after 85 days or more | It expired. Keep showing it                                                                                                                      |
-| A Bookwhen event vanishes sooner                | The organiser removed it. Hide it                                                                                                                |
-| A Google event vanishes, whatever its age       | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
-| A feed becomes completely empty                 | Probably a problem with the feed. Keep showing its events                                                                                        |
+| What happened                                              | What we do                                                                                                                                       |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A Bookwhen event vanishes 85 days or more after it started | It expired. Keep showing it                                                                                                                      |
+| A Bookwhen event vanishes sooner                           | The organiser removed it. Hide it                                                                                                                |
+| A Google event vanishes, whatever its age                  | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
+| A feed becomes completely empty                            | Probably a problem with the feed. Keep showing its events                                                                                        |
 
 Hidden events stay in the history.
 
-Bookwhen drops events after 3 calendar months, which is 89–92 days, so 85 leaves some margin.
+Bookwhen drops events after 3 calendar months, which is 89–92 days, so 85 leaves some margin. We don't know whether it counts from when an event starts or ends **(unverified)**. Counting from the start is right either way, and matters for retreats that last a week.
 
 The last rule doesn't count events that expired. If every event vanishes but others replace them, we trust the feed. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 
@@ -274,4 +274,4 @@ Start archiving as early as possible, even before the new site is live: Brighton
 - Which events outside the UK or a feed's region should be shown? This needs discussing with organisers.
 - When should rest of UK get its own page?
 - How should an event that appears in two feeds be shown? For now it appears twice, and subscriptions contain both copies with the same ID.
-- Is anything using `/feeds/*.ics`, which the old site has and the rewrite doesn't?
+- Should we keep `/feeds/*.ics`, which the old site has and the rewrite doesn't? In a week of December 2026, two other sites imported from there: DanceResource (danceresource.org, about 80 requests a day for 8 feeds) and ConsciousDance (barefoot.dance, 6 a day for 6 feeds). The Apps Script doesn't use them.

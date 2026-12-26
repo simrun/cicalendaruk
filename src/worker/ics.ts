@@ -86,7 +86,8 @@ export interface ProcessedEvent {
   occurrences: Occurrence[];
   /** VEVENT text for subscriptions, or empty if it has no dates. */
   ics: string;
-  firstStart: number;
+  /** When its last date starts and ends. */
+  lastStart: number;
   lastEnd: number;
   /** It repeats beyond the horizon, so needs processing again later. */
   continues: boolean;
@@ -119,10 +120,12 @@ export function processEvent(
   if (!main) throw new Error("No event found");
 
   const occurrences: Occurrence[] = [];
+  let lastStart = -Infinity;
   let lastEnd = -Infinity;
   const add = (version: Version, wall: number) => {
     const start = inLondon(wall, version);
     const end = inLondon(wall + version.duration, version);
+    lastStart = Math.max(lastStart, fromWall(start, LONDON));
     lastEnd = Math.max(lastEnd, fromWall(end, LONDON));
     occurrences.push({
       title: version.title,
@@ -133,7 +136,7 @@ export function processEvent(
   };
 
   let continues = false;
-  let lastStart = main.wall;
+  let lastMainStart = main.wall;
   for (const version of mains) {
     // Changed dates replace the date they were originally on.
     const replaced = new Set(version.excluded);
@@ -142,7 +145,7 @@ export function processEvent(
     }
     const dates = repeats(version, horizon);
     continues ||= dates.continues;
-    if (version === main) lastStart = dates.walls.at(-1) ?? main.wall;
+    if (version === main) lastMainStart = dates.walls.at(-1) ?? main.wall;
     if (version.cancelled) continue;
     for (const wall of dates.walls) {
       if (!replaced.has(wall)) add(version, wall);
@@ -157,7 +160,7 @@ export function processEvent(
   const span =
     main.duration +
     (main.rules.some((rule) => rule.freq === "DAILY")
-      ? lastStart - main.wall
+      ? lastMainStart - main.wall
       : 0);
   const stamp = new Date(changedAt).toISOString().replace(/[-:]|\.\d+/g, "");
 
@@ -180,7 +183,7 @@ export function processEvent(
           `BEGIN:VEVENT\r\nDTSTAMP:${stamp}\r\n`,
         )
       : "",
-    firstStart,
+    lastStart: Number.isFinite(lastStart) ? lastStart : firstStart,
     lastEnd: Number.isFinite(lastEnd) ? lastEnd : firstEnd,
     continues,
   };

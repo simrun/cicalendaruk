@@ -33,7 +33,11 @@ const DAY = 24 * HOUR;
 const MIN_INTERVAL = MINUTE;
 /** How long to avoid using a location for a feed after it fails. */
 const BLOCKED_FOR = 15 * MINUTE;
-/** Bookwhen drops events after 3 months, which is 89 to 92 days. */
+/**
+ * Bookwhen drops events after 3 months, which is 89 to 92 days. We don't know
+ * whether it counts from the start or the end, so we count from the start, as
+ * that's never later.
+ */
 const EXPIRES_AFTER = 85 * DAY;
 /** If a feed is still empty after this long, it's probably deliberate. */
 const TRUST_EMPTY_AFTER = 7 * DAY;
@@ -121,6 +125,7 @@ export class CalendarStore extends DurableObject<Env> {
         json TEXT,
         subscription_ics TEXT,
         hidden_in TEXT,
+        last_start INTEGER,
         last_end INTEGER,
         continues INTEGER,
         PRIMARY KEY (feed, uid)
@@ -405,7 +410,7 @@ export class CalendarStore extends DurableObject<Env> {
     const expired: string[] = [];
     let removed: string[] = [];
     for (const uid of missing) {
-      const isOld = this.#lastEnd(feed, uid) < now - EXPIRES_AFTER;
+      const isOld = this.#lastStart(feed, uid) < now - EXPIRES_AFTER;
       if (feeds[feed].source === "bookwhen" && isOld) expired.push(uid);
       else removed.push(uid);
     }
@@ -534,10 +539,10 @@ export class CalendarStore extends DurableObject<Env> {
     );
   }
 
-  /** When an event finishes, even if we haven't processed it yet. */
-  #lastEnd(feed: FeedName, uid: string): number {
+  /** When an event's last date starts, even if we haven't processed it yet. */
+  #lastStart(feed: FeedName, uid: string): number {
     const row = this.#sql
-      .exec<EventRow & { last_end: number | null; todo: number }>(
+      .exec<EventRow & { last_start: number | null; todo: number }>(
         `SELECT *, EXISTS (SELECT 1 FROM todo_events AS todo
             WHERE todo.feed = events.feed AND todo.uid = events.uid) AS todo
           FROM events WHERE feed = ? AND uid = ?`,
@@ -545,10 +550,10 @@ export class CalendarStore extends DurableObject<Env> {
         uid,
       )
       .one();
-    if (row.last_end !== null && !row.todo) return row.last_end;
+    if (row.last_start !== null && !row.todo) return row.last_start;
     try {
       return processEvent(row.ics, feed, row.changed_at, this.#horizon())
-        .lastEnd;
+        .lastStart;
     } catch {
       return Infinity;
     }
@@ -691,11 +696,12 @@ export class CalendarStore extends DurableObject<Env> {
           );
           this.#sql.exec(
             `UPDATE events SET json = ?, subscription_ics = ?, hidden_in = ?,
-              last_end = ?, continues = ? WHERE feed = ? AND uid = ?`,
+              last_start = ?, last_end = ?, continues = ? WHERE feed = ? AND uid = ?`,
             // Without the [], ready to join to others.
             JSON.stringify(result.occurrences).slice(1, -1),
             result.ics,
             JSON.stringify(hiddenIn),
+            result.lastStart,
             result.lastEnd,
             Number(result.continues),
             feed,

@@ -45,6 +45,17 @@ test("Bookwhen events that expire are still shown, but not removed ones", async 
   );
 });
 
+test("long Bookwhen events expire too, whichever date it goes by", async () => {
+  const long = event("long", "Retreat", "20260925T100000", "20261004T160000");
+  const stays = bookwhenEvent("x", "s3", "Stays", "20270301");
+  site.feeds.events.set("brighton-movingstillness", [long, stays]);
+  await site.events("brighton", "LHR");
+  // Three months after it started, but only 82 days after it ended.
+  await site.setClock(Date.parse("2026-12-25T12:00:00Z"));
+  site.feeds.events.set("brighton-movingstillness", [stays]);
+  assert.equal((await site.shown("brighton", "LHR")).length, 2);
+});
+
 test("old Google events that vanish are hidden", async () => {
   const old = event("o@google.com", "Old", "20250101", "20250102");
   site.feeds.events.set("bristol-manual", [old, jam]);
