@@ -248,7 +248,7 @@ When adding a test for something important, break the code on purpose to check t
 ## Staging and deployment
 
 - **Production** will deploy when `main` is pushed.
-- **Staging is a separate Worker,** `cicalendaruk-staging`, with its own Durable Object, D1 database and secrets. Workers Builds deploys one chosen branch to it. [Worker Previews](https://developers.cloudflare.com/workers/previews/) would give every branch its own address, but their timers don't run, so they can't test refreshing. They could be added later for reviewing changes to pages.
+- **Staging is a separate Worker,** `cicalendaruk-staging`, with its own Durable Object, D1 database and secrets. Workers Builds deploys the `staging` branch to it. To try some work there, push it to that branch. [Worker Previews](https://developers.cloudflare.com/workers/previews/) would give every branch its own address, but their timers don't run, so they can't test refreshing. They could be added later for reviewing changes to pages.
 - Search engines are asked not to index `workers.dev` addresses.
 
 ### Free plan limits

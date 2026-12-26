@@ -255,3 +255,9 @@ Bristol's was an email address, and Brighton's was "CI Schedule", though its pag
 Replaces entry 38. For example, "CI London" and "CI South West". "Calendar" adds nothing inside a calendar app, long names get cut off, and the pattern works for new regions without abbreviations.
 
 Feeds that other websites import keep "CI Calendar", so it's more obvious where they came from. A feed within a region is written like a breadcrumb, such as "CI Calendar London > Rick Nodine".
+
+## 41. Deploy to staging from a `staging` branch
+
+26 December 2026 · John
+
+Connecting the Worker to whichever branch is being worked on would mean changing Cloudflare's settings each time. It also lets us push work without deploying it.

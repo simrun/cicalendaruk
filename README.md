@@ -20,7 +20,7 @@ Run `npm run check` and `npm test` before pushing.
 
 ## Deployment
 
-The site runs on Cloudflare Workers. Workers Builds deploys the branch `claude/affectionate-knuth-49d99f` to a staging copy, `cicalendaruk-staging`. Production isn't set up yet.
+The site runs on Cloudflare Workers. Pushing to the `staging` branch deploys to a staging copy, `cicalendaruk-staging`. See [AGENTS.md](AGENTS.md#staging). Production isn't set up yet.
 
 The calendar addresses are secrets, under the Worker's **Settings > Variables and Secrets**. Everything else is in `wrangler.jsonc`.
 

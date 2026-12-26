@@ -57,7 +57,15 @@ If `ICS_URL_*` variables are already set in your shell, `.dev.vars` still wins.
 
 ## Staging
 
-Staging is a separate Worker, `cicalendaruk-staging`. Workers Builds deploys one branch to it: `claude/affectionate-knuth-49d99f`. It must never have a route on `cicalendar.uk`.
+Staging is a separate Worker, `cicalendaruk-staging`. Workers Builds deploys whatever is pushed to the `staging` branch. It must never have a route on `cicalendar.uk`.
+
+To deploy your branch there:
+
+```sh
+git push origin HEAD:staging
+```
+
+`staging` only says what to deploy, so never commit to it directly or branch from it. If the push is rejected, it has a different branch's work. Check that nobody is still testing that, then add `--force-with-lease`.
 
 After deploying, check a page, `/events/bristol.json?refresh=`, and a subscription. All events are processed again, so new events can take a few seconds.
 
