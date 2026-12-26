@@ -11,7 +11,7 @@
     "directory": "dist",
     "not_found_handling": "404-page",
     // Everything else is a static file, which is free and always available.
-    "run_worker_first": ["/subscribe.ics", "/events/*", "/import"],
+    "run_worker_first": ["/subscribe.ics", "/feeds/*", "/events/*", "/import"],
   },
   "durable_objects": {
     "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],

@@ -21,11 +21,14 @@ function decodeEntities(html: string): string {
   );
 }
 
-/** Only allow web links, since javascript: links could run code on our site. */
+/**
+ * Only allows secure web links. A javascript: link could run code on our site.
+ * Nearly every site supports https, so we change http links to it.
+ */
 function webUrl(text: string | undefined): string | undefined {
   try {
-    const url = new URL(text ?? "");
-    if (/^https?:$/.test(url.protocol)) return url.toString();
+    const url = new URL((text ?? "").trim().replace(/^http:/i, "https:"));
+    if (url.protocol === "https:") return url.toString();
   } catch {
     // Not an absolute URL.
   }
@@ -74,7 +77,7 @@ export function findLink(event: {
   if (!urls) return webUrl(decodeEntities(hidden ?? "")) ?? location;
 
   let found = urls.find((candidate) => !isMapUrl.test(candidate)) ?? urls[0];
-  if (!/^https?:\/\//.test(found)) found = "https://" + found;
+  found = "https://" + found.replace(/^https?:\/\//, "");
   // Remove unbalanced closing parentheses, so that (https://example.com) works
   // as well as https://en.wikipedia.org/wiki/101_(number).
   let excess = found.split(")").length - found.split("(").length;

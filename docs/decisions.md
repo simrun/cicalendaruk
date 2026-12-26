@@ -160,55 +160,55 @@ The spec had its own list, with a test to check that it matched the code. One li
 
 ## 25. Wait a few days before taking new dependency releases
 
-26 December 2026 · Claude proposed, John agreed · entry 35 would change this
+26 December 2026 · Claude proposed, John agreed · changed by entry 35
 
 Updates deploy without review, and malicious releases are usually caught quickly. Security fixes don't wait.
 
 ## 26. Use a separate Worker for staging, not Worker Previews
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Timers don't run in Previews, and refreshing on a timer is a large part of what needs testing. A separate Worker behaves like production.
 
 ## 27. Have pages ask for a refresh, and wait for the reply
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 The spec had the first request start a refresh in the background, but then the page couldn't know when to look again, or whether the refresh had failed.
 
 ## 28. Store events individually, with ready-made output for each feed
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Replaces the plan to store each feed's events in one row. Separate rows make it simple to save work in small steps. Joining them in advance keeps requests cheap, and within the free plan's limit on rows read.
 
 ## 29. Look up time zones by name
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Bookwhen's time zone definitions only start from the most recent clock change, so would give the wrong time for older events that we keep. The names it and Google use are standard.
 
 ## 30. Only treat a feed as broken if it's empty
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Entry 23 says to keep showing events if they all vanish. If different events have replaced them, the feed is clearly working, and keeping the old ones would show both.
 
 ## 31. Process every event again after each deployment
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Otherwise someone would have to remember to do it after changing a filter or how events are read. It takes a second or two of CPU time in small steps, and subscriptions don't change unless the result does.
 
 ## 32. Only allow web links
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed · changed by entry 36
 
 The old site accepted any kind of address, including `javascript:` ones, which would let anyone who can edit a feed run code on our site.
 
 ## 33. Use plain CSS
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Answers one of the spec's open questions. The site needs about 200 lines besides the calendar's, and it looks identical, so Tailwind isn't worth its dependencies.
 
@@ -220,6 +220,30 @@ Answers one of the spec's open questions. The site needs about 200 lines besides
 
 ## 35. Delay security fixes for tools as well
 
-26 December 2026 · John suggested it as a possibility; Claude proposed the details · not yet reviewed
+26 December 2026 · John suggested it as a possibility; Claude proposed the details · John agreed
 
 A flaw in a development tool can't really make the site vulnerable, but a malicious release of one could. So only security fixes for packages that the site itself uses would skip the 3-day delay.
+
+## 36. Change `http` links to `https`
+
+26 December 2026 · John
+
+Changes entry 32, which allowed both. Of 1,553 real events, 6 had `http` links.
+
+## 37. Keep the `/feeds/*.ics` addresses that other websites import
+
+26 December 2026 · John agreed, with details from Claude
+
+DanceResource and ConsciousDance use 9 of them between them, which helps people find events. They're served from stored copies, from an explicit list.
+
+## 38. Name every calendar "CI Calendar …"
+
+26 December 2026 · John
+
+Bristol's was an email address, and Brighton's was "CI Schedule", though its page said "Brighton Contact Improvisation". They're now "CI Calendar Bristol" and "CI Calendar Brighton".
+
+## 39. Treat Bookwhen events as expired after 30 days, not 85
+
+26 December 2026 · Claude, for John · not yet reviewed
+
+85 days relied on Bookwhen's undocumented 3-month limit. If that got shorter, expiring events would have looked as if organisers had removed them, usually too few at once to send an alert.

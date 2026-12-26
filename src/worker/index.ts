@@ -1,9 +1,12 @@
 import {
+  feedFiles,
   feedNames,
   feeds,
+  feedsIn,
   findSubscription,
   regionConfig,
   regions,
+  type CalendarFile,
   type FeedName,
   type RegionName,
 } from "../config.ts";
@@ -37,7 +40,13 @@ export default {
       return new Response("Method not allowed", { status: 405 });
     }
     if (pathname === "/subscribe.ics") {
-      return subscription(request, searchParams, env, ctx);
+      const file = findSubscription(searchParams);
+      return file ? calendarFile(request, file, env, ctx) : notFound();
+    }
+    const feedFile = /^\/feeds\/([a-z-]+)\.ics$/.exec(pathname)?.[1];
+    if (feedFile && Object.hasOwn(feedFiles, feedFile)) {
+      const file = feedFiles[feedFile as keyof typeof feedFiles];
+      return calendarFile(request, file, env, ctx);
     }
     const region = /^\/events\/([a-z]+)\.json$/.exec(pathname)?.[1];
     if (region && Object.hasOwn(regions, region)) {
@@ -99,26 +108,26 @@ async function regionEvents(
   );
 }
 
-async function subscription(
+/** A subscription, or a single feed for another website. */
+async function calendarFile(
   request: Request,
-  params: URLSearchParams,
+  file: CalendarFile,
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const wanted = findSubscription(params);
-  if (!wanted) return notFound();
-
-  const names = regionConfig[wanted.region].feeds
-    .map(({ feed }) => feed)
-    .filter((feed) => !wanted.without?.includes(feed));
   // The timer should have done this, so it's only a backup.
-  const refreshing = refresh(env, names, locationOf(request), 45 * MINUTE);
+  const refreshing = refresh(
+    env,
+    feedsIn(file),
+    locationOf(request),
+    45 * MINUTE,
+  );
   ctx.waitUntil(refreshing);
 
-  let result = await getStore(env).getSubscription(wanted);
+  let result = await getStore(env).getCalendarFile(file);
   if (!result) {
     await refreshing;
-    result = await getStore(env).getSubscription(wanted);
+    result = await getStore(env).getCalendarFile(file);
   }
   if (!result) {
     // It must be an error. Apps could treat an incomplete calendar as meaning

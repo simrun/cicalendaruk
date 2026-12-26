@@ -148,6 +148,29 @@ test("a series has its cancelled and moved dates", () => {
   ]);
 });
 
+test("all-day series have their cancelled and moved dates", () => {
+  assert.deepEqual(
+    startsOf(
+      event(
+        "a",
+        "Weekend",
+        "20261205",
+        "20261207",
+        "RRULE:FREQ=WEEKLY;UNTIL=20261226",
+        "EXDATE;VALUE=DATE:20261212",
+      ),
+      event(
+        "a",
+        "Moved",
+        "20261220",
+        "20261222",
+        "RECURRENCE-ID;VALUE=DATE:20261219",
+      ),
+    ),
+    ["2026-12-05", "2026-12-20", "2026-12-26"],
+  );
+});
+
 test("moved dates can be given in UTC", () => {
   const [series, moved] = weeklySeries();
   moved.lines[2] = "RECURRENCE-ID:20261216T190000Z";
@@ -284,6 +307,12 @@ test("links are found in each field", () => {
     [find("No link", "https://maps.app.goo.gl/x"), "https://maps.app.goo.gl/x"],
     [find("See www.a.example/x."), "https://www.a.example/x"],
     [find("(https://a.example)"), "https://a.example"],
+    // Insecure links are upgraded.
+    [find("http://a.example/x"), "https://a.example/x"],
+    [find("", "http://a.example/x"), "https://a.example/x"],
+    [find("", "", "HTTP://a.example/x"), "https://a.example/x"],
+    [find('<a href="http://a.example/x">Book</a>'), "https://a.example/x"],
+    [find("", "", "ftp://a.example/x"), undefined],
     [
       find("https://a.example/wiki/101_(number)"),
       "https://a.example/wiki/101_(number)",

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { regionNames, subscriptions, type FeedName } from "../src/config.ts";
+import {
+  feedFiles,
+  regionNames,
+  subscriptions,
+  type FeedName,
+} from "../src/config.ts";
 import { event, weeklySeries } from "./fake-feeds.ts";
 import { fillFeeds, intensive, jam, refreshAll, useSite } from "./helpers.ts";
 import { DAY, HOUR } from "./site.ts";
@@ -101,6 +106,43 @@ test("every subscription has the right events", async () => {
       [...text.matchAll(/SUMMARY:Event from (.*)\r/g)].map((m) => m[1]).sort(),
       inFeed[query],
     );
+  }
+});
+
+test("other websites can import single feeds", async () => {
+  fillFeeds(site);
+  // Never remove one without checking whether anybody still uses it.
+  const names: FeedName[] = [
+    "brighton-movingstillness",
+    "bristol-manual",
+    "cigoldsmiths",
+    "london-manual",
+    "london-movingstillness",
+    "mariechabert",
+    "markrietema",
+    "ricknodine",
+    "uk-manual",
+  ];
+  assert.deepEqual(Object.keys(feedFiles).sort(), names);
+
+  site.feeds.fault = "captcha";
+  assert.equal((await site.fetch("/feeds/uk-manual.ics")).status, 503);
+  site.feeds.fault = undefined;
+  await site.advance(HOUR);
+  await refreshAll(site);
+  site.feeds.requests = [];
+  for (const name of names) {
+    const response = await site.fetch(`/feeds/${name}.ics`);
+    assert.equal(response.status, 200);
+    const titles = [...(await response.text()).matchAll(/SUMMARY:(.*)\r/g)];
+    assert.deepEqual(
+      titles.map((match) => match[1]),
+      [`Event from ${name}`],
+    );
+  }
+  assert.deepEqual(site.feeds.requests, []);
+  for (const other of ["southwest-gloucestershire-manual", "constructor"]) {
+    assert.equal((await site.fetch(`/feeds/${other}.ics`)).status, 404);
   }
 });
 

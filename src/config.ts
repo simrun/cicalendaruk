@@ -151,14 +151,26 @@ export const regionNames = Object.keys(regions) as RegionName[];
 /** The regions, without the narrow types that `as const` gives them. */
 export const regionConfig: Record<RegionName, Region> = regions;
 
-export interface Subscription {
-  /** Exactly these parameters, in any order. */
-  query: string;
+/** A calendar in the ICS format, made from feeds in one region. */
+export interface CalendarFile {
   /** What calendar apps call it. */
   calendarName: string;
   region: RegionName;
-  /** Feeds that are on the region's page but not in this subscription. */
+  /** If given, only this feed. */
+  only?: FeedName;
+  /** Feeds that are on the region's page but not in this file. */
   without?: FeedName[];
+}
+
+export function feedsIn({ region, only, without }: CalendarFile): FeedName[] {
+  return regionConfig[region].feeds
+    .map(({ feed }) => feed)
+    .filter((feed) => (!only || feed === only) && !without?.includes(feed));
+}
+
+export interface Subscription extends CalendarFile {
+  /** Exactly these parameters, in any order. */
+  query: string;
 }
 
 /**
@@ -173,12 +185,12 @@ export interface Subscription {
 export const subscriptions: Subscription[] = [
   {
     query: "brighton=all",
-    calendarName: "Brighton Contact Improvisation",
+    calendarName: "CI Calendar Brighton",
     region: "brighton",
   },
   {
     query: "bristol=all",
-    calendarName: "bristolcontactimprov@gmail.com",
+    calendarName: "CI Calendar Bristol",
     region: "bristol",
   },
   {
@@ -215,3 +227,62 @@ export function findSubscription(
     ({ query }) => normalise(new URLSearchParams(query)) === wanted,
   );
 }
+
+/**
+ * Single feeds that other websites import, as /feeds/<name>.ics. In December
+ * 2026 these were DanceResource (danceresource.org) and ConsciousDance
+ * (barefoot.dance).
+ *
+ * NEVER REMOVE AN ENTRY unless you're sure that nobody uses it any more, since
+ * their imports would stop working.
+ *
+ * Check with a maintainer before adding one, as we'd have to support it. That's
+ * why this doesn't include every feed.
+ */
+export const feedFiles = {
+  "brighton-movingstillness": {
+    calendarName: "CI Calendar Brighton",
+    region: "brighton",
+    only: "brighton-movingstillness",
+  },
+  "bristol-manual": {
+    calendarName: "CI Calendar Bristol",
+    region: "bristol",
+    only: "bristol-manual",
+  },
+  ricknodine: {
+    calendarName: "CI Calendar London (Rick Nodine)",
+    region: "london",
+    only: "ricknodine",
+  },
+  cigoldsmiths: {
+    calendarName: "CI Calendar London (CI Goldsmiths)",
+    region: "london",
+    only: "cigoldsmiths",
+  },
+  mariechabert: {
+    calendarName: "CI Calendar London (Marie Chabert)",
+    region: "london",
+    only: "mariechabert",
+  },
+  markrietema: {
+    calendarName: "CI Calendar London (Mark Rietema)",
+    region: "london",
+    only: "markrietema",
+  },
+  "london-movingstillness": {
+    calendarName: "CI Calendar London (Moving Stillness)",
+    region: "london",
+    only: "london-movingstillness",
+  },
+  "london-manual": {
+    calendarName: "CI Calendar London (other organisers)",
+    region: "london",
+    only: "london-manual",
+  },
+  "uk-manual": {
+    calendarName: "CI Calendar UK (outside London)",
+    region: "london",
+    only: "uk-manual",
+  },
+} as const satisfies Record<string, CalendarFile>;

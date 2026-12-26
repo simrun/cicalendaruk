@@ -147,16 +147,16 @@ D1 can only be restored to points in the last 7 days on the free plan, so an occ
 
 ## When events disappear
 
-| What happened                                              | What we do                                                                                                                                       |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A Bookwhen event vanishes 85 days or more after it started | It expired. Keep showing it                                                                                                                      |
-| A Bookwhen event vanishes sooner                           | The organiser removed it. Hide it                                                                                                                |
-| A Google event vanishes, whatever its age                  | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
-| A feed becomes completely empty                            | Probably a problem with the feed. Keep showing its events                                                                                        |
+| What happened                                           | What we do                                                                                                                                       |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A Bookwhen event vanishes over 30 days after it started | It expired. Keep showing it                                                                                                                      |
+| A Bookwhen event vanishes sooner                        | The organiser removed it. Hide it                                                                                                                |
+| A Google event vanishes, whatever its age               | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
+| A feed becomes completely empty                         | Probably a problem with the feed. Keep showing its events                                                                                        |
 
 Hidden events stay in the history.
 
-Bookwhen drops events after 3 calendar months, which is 89–92 days, so 85 leaves some margin. We don't know whether it counts from when an event starts or ends **(unverified)**. Counting from the start is right either way, and matters for retreats that last a week.
+**Why 30 days (proposed)?** We can only guess why a Bookwhen event vanished. Bookwhen currently drops events after 3 calendar months, but it doesn't document that, and could change it. Organisers rarely delete an event a month after it happened, and showing one by mistake does less harm than losing history. We count from when the event's last date started, because we don't know whether Bookwhen counts from the start or the end **(unverified)**, and some last over two weeks.
 
 The last rule doesn't count events that expired. If every event vanishes but others replace them, we trust the feed. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 
@@ -183,7 +183,7 @@ This can't report the site being completely down.
   - Expanding repeats on the server means one implementation, and about 25 KB less JavaScript. The cost is a slightly longer list, and choosing how far ahead to go: 13 months for repeating events, and no limit for others.
   - With all history since May 2024, London is about 244 KB, or 31 KB compressed.
 - **FullCalendar** displays our JSON exactly as the old site displays ICS. Comparing every event shown on `/london`, `/southwest` and `/brighton` over 34 months, using the same copies of the real feeds, found one difference: a series that goes further ahead than 13 months.
-- **Links** must start with `http:` or `https:`, so that a feed can't run code on our site. They come from the event's URL, location or description.
+- **Links** must start with `https:`, so that a feed can't run code on our site. We change `http:` ones to `https:`. They come from the event's URL, location or description.
 - **Times:** send UK local times. Today, visitors abroad see repeating events in UK time but most one-off Google events in their own time zone, because Google writes the two differently.
 - **Keep the look and behaviour,** especially the responsive mobile layout in `fullcalendar.css`.
 - **History:** visitors can page back through everything we have.
@@ -202,6 +202,12 @@ This can't report the site being completely down.
 - **Event IDs will change** for London when we stop using the Apps Script. Subscriptions are read-only copies, so we expect apps to swap the old events for the new **(unverified on iOS)**. Ask someone with an iPhone to subscribe to staging before and after. If it causes duplicates, map the roughly 140 current and future events to their old IDs.
 - **Compression** comes from a Cloudflare rule, described in the [README](../README.md#cloudflare-settings).
 
+### Single feeds for other websites
+
+Other websites import some of our feeds from `/feeds/<name>.ics`. In a week of December 2026, these were DanceResource (danceresource.org, about 80 requests a day for 8 feeds) and ConsciousDance (barefoot.dance, 6 a day for 6 feeds). The old site fetched from Google or Bookwhen each time. Now they work like subscriptions: they come from the stored copies, go back 13 months, and return an error rather than an incomplete calendar.
+
+`src/config.ts` lists the 9 that are used, separately from the feeds themselves, so that adding a feed doesn't commit us to another address.
+
 ## Regions, feeds and filters
 
 One typed config file, `src/config.ts`, lists every region, its feeds, colours, and optional filters. Adding a feed should mean editing that file and adding its `ICS_URL_*` secret. Regions can have special cases; don't force them into a common shape if code is clearer.
@@ -219,7 +225,7 @@ A filter is a function that takes an event and returns whether to show it. `src/
 - **For development:** TypeScript, Wrangler, esbuild, Prettier and Playwright. Pages use plain CSS, not Tailwind. Tests use Node's own test runner and Wrangler's test harness. Node only runs builds and tests; Cloudflare maintains what runs in production.
 - **Packages can't run scripts when they're installed,** which is how many malicious ones attack. `.npmrc` turns this off, and nothing needs an exception so far. Packages that visitors or the Worker use are under `dependencies`, and tools are under `devDependencies`.
 - **Dependabot updates merge and deploy by themselves when all tests pass.** The tests are therefore the only safety net, so treat gaps in them as production risks.
-- **Wait 3 days before taking new releases (proposed),** since malicious ones are usually caught quickly. Only security fixes for `dependencies` skip this. Dependabot's own delay never applies to security fixes, so a scheduled workflow should merge its pull requests once their newest commit is old enough **(unverified)**. Dependabot only reads its settings from `main`, so this can't be tested before the rewrite is there.
+- **Wait 3 days before taking new releases,** since malicious ones are usually caught quickly. Only security fixes for `dependencies` skip this. Dependabot's own delay never applies to security fixes, so a scheduled workflow should merge its pull requests once their newest commit is old enough **(unverified)**. Dependabot only reads its settings from `main`, so this can't be tested before the rewrite is there.
 - **Failed updates should email the maintainers, and need dealing with within 90 days.** Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
 
 ## Tests
@@ -227,7 +233,7 @@ A filter is a function that takes an event and returns whether to show it. `src/
 Everything a user does should have an automated test. Tests use saved sample feeds and a fake Google that can return CAPTCHAs, errors and cut-off files. They must never contact the real feeds.
 
 - Viewing each region, on desktop and mobile, and opening an event
-- Every subscription URL, and rejecting unknown ones. Removing one must fail a test
+- Every subscription and `/feeds` URL, and rejecting unknown ones. Removing one must fail a test
 - An organiser adding, editing and deleting events, including one date of a series
 - Google blocking one location, then all of them, then recovering
 - Bookwhen expiry, deletions, and some or all of a feed's events vanishing
@@ -274,4 +280,3 @@ Start archiving as early as possible, even before the new site is live: Brighton
 - Which events outside the UK or a feed's region should be shown? This needs discussing with organisers.
 - When should rest of UK get its own page?
 - How should an event that appears in two feeds be shown? For now it appears twice, and subscriptions contain both copies with the same ID.
-- Should we keep `/feeds/*.ics`, which the old site has and the rewrite doesn't? In a week of December 2026, two other sites imported from there: DanceResource (danceresource.org, about 80 requests a day for 8 feeds) and ConsciousDance (barefoot.dance, 6 a day for 6 feeds). The Apps Script doesn't use them.

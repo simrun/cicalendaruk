@@ -3,11 +3,12 @@ import { DurableObject } from "cloudflare:workers";
 import {
   feedNames,
   feeds,
+  feedsIn,
   regionConfig,
   regionNames,
   type FeedName,
   type RegionName,
-  type Subscription,
+  type CalendarFile,
 } from "../config.ts";
 import type { RegionEvents } from "../api.ts";
 import type { Env } from "./env.ts";
@@ -35,11 +36,13 @@ const MIN_INTERVAL = MINUTE;
 /** How long to avoid using a location for a feed after it fails. */
 const BLOCKED_FOR = 15 * MINUTE;
 /**
- * Bookwhen drops events after 3 months, which is 89 to 92 days. We don't know
- * whether it counts from the start or the end, so we count from the start, as
- * that's never later.
+ * If a Bookwhen event vanishes, treat it as expired if its last date started
+ * longer ago than this, or as removed by the organiser if not. Bookwhen drops
+ * events after 3 months, but doesn't document that, so leave plenty of margin in
+ * case it changes. Showing an event that was removed long after it happened
+ * does less harm than losing part of our history.
  */
-const EXPIRES_AFTER = 85 * DAY;
+const EXPIRES_AFTER = 30 * DAY;
 /** If a feed is still empty after this long, it's probably deliberate. */
 const TRUST_EMPTY_AFTER = 7 * DAY;
 /** Email if this many events vanish at once. */
@@ -178,16 +181,12 @@ export class CalendarStore extends DurableObject<Env> {
    * Returns null if we've never had a copy of one of the feeds. Never leave a
    * feed out, since calendar apps would think that its events were deleted.
    */
-  getSubscription({
-    region,
-    calendarName,
-    without,
-  }: Subscription): { body: string; etag: string } | null {
+  getCalendarFile(file: CalendarFile): { body: string; etag: string } | null {
+    const { region, calendarName } = file;
     const bodies: string[] = [];
     const hashes: string[] = [];
     const timeZones: Record<string, string> = {};
-    for (const { feed } of regionConfig[region].feeds) {
-      if (without?.includes(feed)) continue;
+    for (const feed of feedsIn(file)) {
       const { body, hash } = this.#output(region, feed, "ics");
       if (body === undefined) return null;
       bodies.push(body);
