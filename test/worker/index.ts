@@ -101,14 +101,22 @@ export class CalendarStore extends RealStore {
 
 export default {
   ...worker,
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     const colo = request.headers.get("X-Test-Location") ?? "LHR";
-    return worker.fetch(
+    const response = worker.fetch(
       new Request(request, { cf: { colo } }) as Parameters<
         typeof worker.fetch
       >[0],
       env,
       ctx,
     );
+    if (request.headers.has("X-Test-Leave")) {
+      // Cloudflare cancels a request's work when the visitor leaves, unless it
+      // was passed to waitUntil. The local runtime doesn't, but does the same
+      // once there's been a response, so reply early.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return new Response("The visitor left");
+    }
+    return response;
   },
 } satisfies ExportedHandler<Env>;

@@ -77,6 +77,7 @@ So copies are normally at most 35 minutes old, or 45 if many feeds are due at on
 
 - **The stored copy is always served immediately.** On a page, the new version replaces it a second or two later if anything changed.
 - **Pages ask twice:** first for the stored copy, then to refresh it. The second reply waits for the refresh, and leaves out the events if they haven't changed. So the page always knows whether it's up to date, without having to guess how long to wait.
+- **A refresh finishes even if the visitor leaves,** because the Worker passes it to `waitUntil`. Otherwise Cloudflare may cancel it, which wastes that visitor's location and stops anyone else from trying for a minute. The local runtime doesn't cancel work when a visitor disconnects, so the test only imitates that. It needs checking on staging **(unverified)**.
 - **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once a minute.
 - **If a location fails to fetch a feed,** it isn't asked for that feed again for 15 minutes, and the next request from another location gets a turn straight away. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
 - **The timer runs every 5 minutes and refreshes up to 3 feeds that are due,** so one run never handles them all. We can't choose where it runs.

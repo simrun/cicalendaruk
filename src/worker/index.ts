@@ -50,7 +50,13 @@ export default {
     }
     const region = /^\/events\/([a-z]+)\.json$/.exec(pathname)?.[1];
     if (region && Object.hasOwn(regions, region)) {
-      return regionEvents(request, region as RegionName, searchParams, env);
+      return regionEvents(
+        request,
+        region as RegionName,
+        searchParams,
+        env,
+        ctx,
+      );
     }
     return notFound();
   },
@@ -77,11 +83,17 @@ async function regionEvents(
   region: RegionName,
   params: URLSearchParams,
   env: Env,
+  ctx: ExecutionContext,
 ): Promise<Response> {
   const known = params.get("refresh");
   if (known !== null) {
     const names = regionConfig[region].feeds.map(({ feed }) => feed);
-    const update = () => refresh(env, names, locationOf(request), MINUTE);
+    const update = () => {
+      const refreshing = refresh(env, names, locationOf(request), MINUTE);
+      // Finish even if the visitor leaves, or their attempt is wasted.
+      ctx.waitUntil(refreshing);
+      return refreshing;
+    };
     await update();
     if (await getStore(env).isRefreshing(names)) {
       // Another visitor is already fetching some, so wait for that.

@@ -124,6 +124,17 @@ test("a visitor waits for someone else's refresh", async () => {
   );
 });
 
+test("a refresh finishes even if the visitor leaves", async () => {
+  site.feeds.events.set("bristol-manual", [jam]);
+  site.feeds.delay = 500;
+  await site.fetch("/events/bristol.json?refresh=", {
+    headers: { "X-Test-Leave": "yes" },
+  });
+  assert.equal(site.feeds.requests.length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal((await site.shown("bristol")).length, 1);
+});
+
 test("a feed that can't be saved doesn't affect anything else", async () => {
   fillFeeds(site);
   await refreshAll(site);
