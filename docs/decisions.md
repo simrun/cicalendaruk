@@ -137,3 +137,9 @@ Cloudflare doesn't compress `text/calendar` by default. A rule needs no code, an
 26 December 2026 · John asked for them; Claude chose the layout
 
 The spec describes the intended design and any differences from the code. The log is one file, not one per decision, because that's easier to read and maintain at this size.
+
+## 22. Trust the code over documents about current behaviour
+
+26 December 2026 · Claude, for John · not yet reviewed
+
+In [one study](https://arxiv.org/abs/2610.30571), coding agents followed an outdated instruction file over the code in 90% of choices, and one sentence giving the code precedence fixed most of that. The spec describes things that aren't built yet, so it carries the same risk. The study put the sentence in the user's own settings; it's untested in a project's `AGENTS.md`.

@@ -9,6 +9,7 @@ See `README.md` for project setup, and `docs/spec.md` for the planned rewrite. T
 - **Keep supporting every existing `/subscribe.ics` URL.** People's calendar apps are subscribed to them.
 - **Never print or commit `ICS_URL_*` values.** Anyone with one of these links can read the calendar behind it, which is one reason the site proxies them.
 - **Keep `docs/spec.md` true.** When you change how the site works or is meant to work, update it in the same commit. It describes the intended design, so list anything the code does differently under "Current state". If you find a better design, change the spec rather than follow it blindly.
+- **If a document and the code disagree about what the site does now, trust the code** and fix the document.
 - **Log decisions in `docs/decisions.md`,** including ones you make yourself: what, why, and who, in the format given there.
 
 ## Architecture

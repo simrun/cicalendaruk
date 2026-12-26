@@ -215,7 +215,8 @@ type Filter = (event: CalendarEvent) => boolean; // true = show
 
 - **At runtime:** FullCalendar in the browser, `ical.js` in the Durable Object, and nothing else unless it clearly earns its place.
 - **For development:** TypeScript, Wrangler and test tools. Node only runs builds and tests; Cloudflare maintains what runs in production.
-- **Dependabot updates merge and deploy by themselves when all tests pass.** Failed ones should email the maintainers. The tests are therefore the only safety net, so treat gaps in them as production risks.
+- **Dependabot updates merge and deploy by themselves when all tests pass.** The tests are therefore the only safety net, so treat gaps in them as production risks.
+- **Failed updates should email the maintainers, and need dealing with within 90 days.** Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
 - **Wait a few days before taking new releases,** except security fixes, since malicious releases are usually caught quickly **(proposed)**.
 
 ## Tests
@@ -231,6 +232,7 @@ Everything a user does should have an automated test. Tests use saved sample fee
 - Work being interrupted partway and resumed
 - History recording every change, including while D1 is down
 - Filters, UK clock changes, and all-day and multi-day events
+- This spec's list of subscription URLs matching the code, so the two can't drift apart
 
 ## Staging and deployment
 
