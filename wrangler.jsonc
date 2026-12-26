@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Staging only, for now. It's separate from the live site, which is a Pages
+  // project, and must never be given a route on cicalendar.uk.
+  "name": "cicalendaruk-staging",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "CALENDAR", "class_name": "CalendarStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CalendarStore"] }],
+  "observability": { "enabled": true }
+}
