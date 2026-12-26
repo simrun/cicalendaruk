@@ -239,20 +239,26 @@ test("links on the subscribe pages are right", async ({ site, page }) => {
   const check = async (query: string, name: string) => {
     const webcal = `webcal://${host}/subscribe.ics?${query}`;
     const https = `https://${host}/subscribe.ics?${query}`;
-    const hrefs = await page
-      .locator("details a[data-other]")
-      .evaluateAll((links) => links.map((link) => link.getAttribute("href")!));
-    expect(new Set(hrefs)).toEqual(
-      new Set([
-        `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`,
-        webcal,
-        https,
-        ...["outlook.office.com", "outlook.live.com"].map(
-          (outlook) =>
-            `https://${outlook}/calendar/0/addfromweb?name=${encodeURIComponent(name)}&url=${encodeURIComponent(https)}`,
-        ),
-      ]),
-    );
+    // The script changes these, so might not have finished.
+    const hrefs = () =>
+      page
+        .locator("details a[data-other]")
+        .evaluateAll((links) => [
+          ...new Set(links.map((link) => link.getAttribute("href")!)),
+        ]);
+    await expect
+      .poll(async () => (await hrefs()).sort())
+      .toEqual(
+        [
+          `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`,
+          webcal,
+          https,
+          ...["outlook.office.com", "outlook.live.com"].map(
+            (outlook) =>
+              `https://${outlook}/calendar/0/addfromweb?name=${encodeURIComponent(name)}&url=${encodeURIComponent(https)}`,
+          ),
+        ].sort(),
+      );
     await page.getByText("Other", { exact: true }).click();
     await expect(page.getByRole("link", { name: https })).toBeVisible();
     await page.getByText("Other", { exact: true }).click();
@@ -263,6 +269,28 @@ test("links on the subscribe pages are right", async ({ site, page }) => {
   await check("london=all", "CI London");
   await page.getByLabel("Include rest of UK").check();
   await check("london=all&restofuk=multiday", "CI London & UK");
+});
+
+test("unticking the box before the page finishes loading works", async ({
+  site,
+  page,
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/assets/subscribe-*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(new URL("/london/subscribe", site.url).href, {
+    waitUntil: "commit",
+  });
+  await page.getByLabel("Include rest of UK").uncheck();
+  release();
+  await page.getByText("Other", { exact: true }).click();
+  await expect(page.locator("a.break-anywhere").last()).toHaveAttribute(
+    "href",
+    `https://${site.url.host}/subscribe.ics?london=all`,
+  );
 });
 
 test("every address on the subscribe pages works", async ({ site, page }) => {

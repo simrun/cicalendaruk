@@ -3,22 +3,30 @@
 /** The links, addresses and calendar names that have an alternative. */
 const swappable = document.querySelectorAll<HTMLElement>("[data-other]");
 
-document
-  .querySelector("#include-rest-of-uk")
-  ?.addEventListener("change", () => {
-    for (const element of swappable) {
-      const other = element.dataset.other!;
-      if (element instanceof HTMLAnchorElement) {
-        const current = element.getAttribute("href")!;
-        if (element.textContent === current) element.textContent = other;
-        element.setAttribute("href", other);
-        element.dataset.other = current;
-      } else {
-        element.dataset.other = element.textContent!;
-        element.textContent = other;
-      }
+const checkbox = document.querySelector<HTMLInputElement>(
+  "#include-rest-of-uk",
+);
+let showing = true;
+
+function update(): void {
+  if (!checkbox || checkbox.checked === showing) return;
+  showing = checkbox.checked;
+  for (const element of swappable) {
+    const other = element.dataset.other!;
+    if (element instanceof HTMLAnchorElement) {
+      const current = element.getAttribute("href")!;
+      if (element.textContent === current) element.textContent = other;
+      element.setAttribute("href", other);
+      element.dataset.other = current;
+    } else {
+      element.dataset.other = element.textContent!;
+      element.textContent = other;
     }
-  });
+  }
+}
+checkbox?.addEventListener("change", update);
+// In case someone changed it before this loaded.
+update();
 
 // On staging, subscribe to staging instead of the live site.
 const live = "cicalendar.uk";
