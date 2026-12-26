@@ -101,7 +101,13 @@ Fully parsing the London feeds takes 60–130 ms of CPU. The free plan allows Wo
 
 **Look up time zones by name instead of using the feed's definitions.** Bookwhen's only start from the most recent clock change, so they give the wrong time for older events. It also means that changes to them don't matter.
 
-In Node, splitting the largest feed takes about 0.3 ms, and parsing each event about 0.05–0.25 ms. These need confirming on Cloudflare itself **(unverified)**.
+On staging, checking a feed that hasn't changed takes about 2 ms.
+
+### Keep heavy work out of the Worker
+
+Its 10 ms limit matters more than the Durable Object's, since Cloudflare's docs are clear about it. Refreshing all 7 London feeds in one request first took 8–14 ms on staging, mostly for unzipping them and converting them to text. So the Worker asks for feeds uncompressed, and passes them to the Durable Object without reading them. That takes 4–8 ms, from 8 samples. Other requests take 0–5 ms.
+
+If a page ever needs more feeds than that, it could ask for a few at a time in separate requests.
 
 ### Work in small, saved steps
 
@@ -117,6 +123,8 @@ Large jobs, such as the first import, a new filter or a big change, mark events 
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
 
 Saving progress after a CPU limit is **(unverified)**, because the local runtime doesn't enforce the limit. The tests simulate it by aborting the Durable Object after every step.
+
+**On staging**, the first load of every feed took up to 119 ms in one call, and Cloudflare didn't stop it.
 
 **Cold starts:** the first update after a restart took very roughly 10–30 ms, as the code isn't optimised yet. The same steps help, since each retry resumes where the last stopped, but only if a single step fits within the limit. Cloudflare also tolerates occasional overruns.
 
@@ -255,13 +263,14 @@ When adding a test for something important, break the code on purpose to check t
 
 ### Free plan limits
 
-| Resource                | Free limit          | Expected                                 |
-| ----------------------- | ------------------- | ---------------------------------------- |
-| Worker requests         | 100,000 a day       | under 10,000 a day                       |
-| Durable Object requests | 100,000 a day       | a few thousand a day                     |
-| Durable Object storage  | 5 GB                | a few MB                                 |
-| D1 storage              | 500 MB per database | estimated under 50 MB a year; measure it |
-| Bandwidth               | no charge           | was about 1 GB a day before compression  |
+| Resource                | Free limit            | Expected                                                  |
+| ----------------------- | --------------------- | --------------------------------------------------------- |
+| Worker requests         | 100,000 a day         | under 10,000 a day                                        |
+| Durable Object requests | 100,000 a day         | a few thousand a day                                      |
+| Durable Object storage  | 5 GB                  | a few MB                                                  |
+| Durable Object rows     | 100,000 written a day | 4,709 to load everything, about 350 for the daily rebuild |
+| D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it                  |
+| Bandwidth               | no charge             | was about 1 GB a day before compression                   |
 
 ## Moving from the current site
 
