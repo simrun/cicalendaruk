@@ -142,7 +142,7 @@ D1 can only be restored to points in the last 7 days on the free plan, so an occ
 
 Hidden events stay in the history.
 
-The last rule doesn't count events that expired. If the feed is still empty after 7 days, hide its events **(proposed)**: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
+The last rule doesn't count events that expired. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 
 If only some events vanish, we trust the feed, however many it is. The history makes it possible to restore them.
 
@@ -151,7 +151,7 @@ If only some events vanish, we trust the feed, however many it is. The history m
 The site emails the maintainers when:
 
 - every event vanishes from a feed
-- many events vanish from a feed at once, but not all: to begin with, at least 5 and a quarter of the feed
+- 20 or more events vanish from a feed at once, but not all. Smaller numbers are likely to be a teacher editing a term's events
 - a feed hasn't refreshed for 24 hours
 - changes aren't reaching the history database
 
@@ -172,17 +172,9 @@ This can't report the site being completely down.
 
 ## Subscriptions
 
-**Never drop support for one of these URLs.** Calendar apps are subscribed to them.
+**Never drop support for a subscription URL we've shipped.** Calendar apps are subscribed to them.
 
-| URL                                           | Contents                                 |
-| --------------------------------------------- | ---------------------------------------- |
-| `/subscribe.ics?london=all`                   | London                                   |
-| `/subscribe.ics?london=all&restofuk=multiday` | London and rest of UK                    |
-| `/subscribe.ics?bristol=all`                  | Bristol                                  |
-| `/subscribe.ics?brighton=all`                 | Brighton                                 |
-| `/subscribe.ics?gloucestershire=all`          | Stroud and Gloucestershire               |
-| `/subscribe.ics?southwest=all`                | Bristol, plus Stroud and Gloucestershire |
-
+- **The code holds the only list of them.** Today that's `src/app/subscribe.ics/route.ts`; the rewrite should replace its logic with one plain list. Comments there must say never to remove an entry, and to check with a maintainer before adding one, because we'd have to support it forever.
 - **Any other parameters return 404,** so we can add options later without changing what existing URLs mean.
 - **`restofuk=multiday` doesn't check length.** Organisers police this themselves, and it has worked: of 13 events, only one arguably didn't belong.
 - **They go back 13 months.** London would be about 860 KB before compression, half its current size. Google and Bookwhen events go back equally far.
@@ -236,7 +228,6 @@ Everything a user does should have an automated test. Tests use saved sample fee
 - Work being interrupted partway and resumed
 - History recording every change, including while D1 is down
 - Filters, UK clock changes, and all-day and multi-day events
-- The table of [subscription URLs](#subscriptions) matching the code: read the URLs from this file, check that each one works, and check that the code supports no others
 
 ## Staging and deployment
 

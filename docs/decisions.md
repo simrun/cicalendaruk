@@ -56,7 +56,7 @@ A timer alone would delay organisers' edits, which John wanted to avoid. Refresh
 
 ## 8. Let the Durable Object choose who refreshes
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 John suggested giving each location a slightly different delay, so they don't all fetch at once. The Durable Object sees every request anyway, so it can ask one location at a time. That has the same effect with less waiting.
 
@@ -122,7 +122,7 @@ Unattended security updates matter more than reviewing each one. This makes the 
 
 ## 19. Don't preserve London's event IDs
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Subscriptions are read-only copies, so apps should replace the old events. If an iPhone test shows otherwise, map the current and future ones.
 
@@ -140,7 +140,7 @@ The spec describes the intended design and any differences from the code. The lo
 
 ## 22. Trust the code over documents about current behaviour
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 In [one study](https://arxiv.org/abs/2610.30571), coding agents followed an outdated instruction file over the code in 90% of choices, and one sentence giving the code precedence fixed most of that. The spec describes things that aren't built yet, so it carries the same risk. The study put the sentence in the user's own settings; it's untested in a project's `AGENTS.md`.
 
@@ -150,4 +150,10 @@ In [one study](https://arxiv.org/abs/2610.30571), coding agents followed an outd
 
 Replaces the part of entry 11 about many events vanishing. If only some vanish, hide them, since the history makes it possible to restore them. If all vanish, the feed itself may be broken, so keep showing them. Send an alert either way, at least for now.
 
-Claude, for John, added that events are hidden if the feed is still empty after 7 days, because feeds are sometimes meant to be empty. **Not yet reviewed.**
+Claude, for John, added that events are hidden if the feed is still empty after 7 days, because feeds are sometimes meant to be empty. John agreed, and set the alert for partial losses at 20 or more events, so that a teacher editing a term's events doesn't trigger it.
+
+## 24. List subscription URLs only in the code
+
+26 December 2026 · John
+
+The spec had its own list, with a test to check that it matched the code. One list, with comments saying never to remove entries and to check before adding them, is simpler.
