@@ -74,7 +74,7 @@ Each run continues for up to about 200 ms, saving as it goes. If Cloudflare ever
 
 ## 11. Treat disappearing events differently by source
 
-26 December 2026 · Claude proposed, John agreed
+26 December 2026 · Claude proposed, John agreed · partly replaced by entry 23
 
 Bookwhen drops events after about 3 months, but Google doesn't appear to. If many vanish at once, keep them and send an alert. The Apps Script keeps every past event, which is too simple.
 
@@ -86,13 +86,13 @@ This site will become the only source for old events, so there should be an unch
 
 ## 13. Store that history in D1
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
-It's free, separate from the Durable Object and easy to query, and triggers can block changes. R2 and a private Git repo were considered; see the [spec](spec.md#history-d1-proposed).
+It's free, separate from the Durable Object and easy to query, and triggers can block changes. R2 and a private Git repo were considered; see the [spec](spec.md#history-d1).
 
 ## 14. Send alerts by email
 
-26 December 2026 · Claude, for John · not yet reviewed
+26 December 2026 · Claude proposed, John agreed
 
 Maintainers don't need to check anything, and Cloudflare sends to verified addresses for free.
 
@@ -143,3 +143,11 @@ The spec describes the intended design and any differences from the code. The lo
 26 December 2026 · Claude, for John · not yet reviewed
 
 In [one study](https://arxiv.org/abs/2610.30571), coding agents followed an outdated instruction file over the code in 90% of choices, and one sentence giving the code precedence fixed most of that. The spec describes things that aren't built yet, so it carries the same risk. The study put the sentence in the user's own settings; it's untested in a project's `AGENTS.md`.
+
+## 23. Only distrust a feed if all its events vanish
+
+26 December 2026 · John
+
+Replaces the part of entry 11 about many events vanishing. If only some vanish, hide them, since the history makes it possible to restore them. If all vanish, the feed itself may be broken, so keep showing them. Send an alert either way, at least for now.
+
+Claude, for John, added that events are hidden if the feed is still empty after 7 days, because feeds are sometimes meant to be empty. **Not yet reviewed.**

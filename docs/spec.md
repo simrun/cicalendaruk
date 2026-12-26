@@ -33,18 +33,19 @@ Not goals: editing events on this site, user accounts, or replacing Google Calen
 
 ## Overview
 
-```text
- Google Calendar, Bookwhen
-            ▲
-            │ fetch
-   ┌────────┴─────────┐   feed text   ┌────────────────────────┐   changes   ┌──────────────┐
-   │ Worker           ├──────────────►│ Durable Object         ├────────────►│ D1 database  │
-   │ runs near each   │               │ one instance: compares,│             │ private,     │
-   │ visitor, or on a │◄──────────────┤ filters, merges, stores│             │ append-only  │
-   │ timer            │ ready output  └────────────────────────┘             │ history      │
-   └────────┬─────────┘                                                      └──────────────┘
-            ▼
- Website (HTML, JSON) and calendar apps (ICS)
+```mermaid
+flowchart TD
+    sources["Google Calendar and Bookwhen"]
+    worker["<b>Worker</b><br>runs near each visitor, or on a timer"]
+    object["<b>Durable Object</b><br>one instance: compares, filters, merges, stores"]
+    history[("<b>D1 database</b><br>private history, append-only")]
+    users["Website (HTML, JSON) and calendar apps (ICS)"]
+
+    sources -->|feeds| worker
+    worker -->|feed text| object
+    object -->|ready output| worker
+    object -->|changes| history
+    worker --> users
 ```
 
 - **The Worker fetches; the Durable Object doesn't.** Google blocks some of Cloudflare's shared IP addresses, in bursts, and different Cloudflare locations have different addresses. A Durable Object runs in one place, so if that place were blocked, everything would be. The Worker runs near each visitor.
@@ -116,7 +117,7 @@ For serving the site. It can be rebuilt from the history below.
 - Past events that have left their feed, in separate rows so they're rarely rewritten.
 - Rows can't exceed 2 MB.
 
-### History (D1) (proposed)
+### History (D1)
 
 A private, append-only record of every change to every feed. Once Bookwhen drops an event, our copy may be the only one, so it needs protecting from bugs in the serving code.
 
@@ -137,21 +138,24 @@ D1 can only be restored to points in the last 7 days on the free plan, so an occ
 | A Bookwhen event vanishes at about 3 months old | It expired. Keep showing it                                                                                                                      |
 | A Bookwhen event vanishes sooner                | The organiser removed it. Hide it                                                                                                                |
 | A Google event vanishes, whatever its age       | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
-| Many events vanish from a feed at once          | Suspicious. Keep them and send an alert                                                                                                          |
+| Every event vanishes from a feed                | Probably a problem with the feed. Keep showing them                                                                                              |
 
 Hidden events stay in the history.
 
-"Many" starts as at least 5 events and a quarter of the feed. If they're still missing after 7 days, hide them, so that nobody has to act if the organiser meant it **(proposed)**.
+The last rule doesn't count events that expired. If the feed is still empty after 7 days, hide its events **(proposed)**: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 
-## Alerts (proposed)
+If only some events vanish, we trust the feed, however many it is. The history makes it possible to restore them.
+
+## Alerts
 
 The site emails the maintainers when:
 
-- many events vanish from a feed at once
+- every event vanishes from a feed
+- many events vanish from a feed at once, but not all: to begin with, at least 5 and a quarter of the feed
 - a feed hasn't refreshed for 24 hours
 - changes aren't reaching the history database
 
-It sends one email per problem, not one per attempt. [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) is free for sending to verified addresses. It needs `cicalendar.uk` set up for sending, and each maintainer to verify their address. Keep those addresses out of this public repo.
+It sends one email per problem, not one per attempt. [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) is free for sending to verified addresses. It needs `cicalendar.uk` onboarded under Email Sending, and each maintainer's address verified. Keep those addresses out of this public repo.
 
 This can't report the site being completely down.
 
@@ -227,12 +231,12 @@ Everything a user does should have an automated test. Tests use saved sample fee
 - Every subscription URL, and rejecting unknown ones
 - An organiser adding, editing and deleting events, including one date of a series
 - Google blocking one location, then all of them, then recovering
-- Bookwhen expiry, deletions, and many events vanishing at once
+- Bookwhen expiry, deletions, and some or all of a feed's events vanishing
 - Incremental updates giving the same result as a full rebuild
 - Work being interrupted partway and resumed
 - History recording every change, including while D1 is down
 - Filters, UK clock changes, and all-day and multi-day events
-- This spec's list of subscription URLs matching the code, so the two can't drift apart
+- The table of [subscription URLs](#subscriptions) matching the code: read the URLs from this file, check that each one works, and check that the code supports no others
 
 ## Staging and deployment
 
@@ -251,12 +255,16 @@ Everything a user does should have an automated test. Tests use saved sample fee
 
 ## Moving from the current site
 
+**Keep the rewrite off `main` until step 5.** Cloudflare Pages builds the live site from `main`, so merging earlier would break it or block urgent fixes. Pages previews of the rewrite's branch will probably fail once Next.js is removed, which is harmless.
+
 1. Build it with tests, using sample feeds.
 2. Deploy to staging, and compare every page and subscription URL with the live site.
 3. Import past events from the merged London calendar, which has the only known copy of about 750. Nearly all link to their Bookwhen page, so they can be matched to the right feed.
-4. Send some live traffic to the Worker using a temporary route, then move the domain. Removing the route returns traffic to Pages.
-5. Leave the old site ready to switch back to for a couple of weeks.
-6. Turn off the Apps Script. **Never delete its Google calendars.**
+4. Set up alert emails. **Remind John to add and verify his email address.**
+5. Send some live traffic to the Worker using a temporary route, then move the domain. Removing the route returns traffic to Pages.
+6. Leave the old site ready to switch back to for a couple of weeks.
+7. Turn off the Apps Script. **Never delete its Google calendars.**
+8. Tidy the documents, so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.
 
 Start archiving as early as possible, even before the new site is live: Brighton's past events are being lost as they expire.
 
