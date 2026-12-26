@@ -160,7 +160,7 @@ The spec had its own list, with a test to check that it matched the code. One li
 
 ## 25. Wait a few days before taking new dependency releases
 
-26 December 2026 · Claude proposed, John agreed
+26 December 2026 · Claude proposed, John agreed · entry 35 would change this
 
 Updates deploy without review, and malicious releases are usually caught quickly. Security fixes don't wait.
 
@@ -211,3 +211,15 @@ The old site accepted any kind of address, including `javascript:` ones, which w
 26 December 2026 · Claude, for John · not yet reviewed
 
 Answers one of the spec's open questions. The site needs about 200 lines besides the calendar's, and it looks identical, so Tailwind isn't worth its dependencies.
+
+## 34. Don't let dependencies run scripts when installed
+
+26 December 2026 · John asked for this; Claude chose how
+
+`ignore-scripts=true` in `.npmrc` works with every version of npm, and nothing we use needs a script. If something ever does, newer versions of npm have a list of exceptions instead.
+
+## 35. Delay security fixes for tools as well
+
+26 December 2026 · John suggested it as a possibility; Claude proposed the details · not yet reviewed
+
+A flaw in a development tool can't really make the site vulnerable, but a malicious release of one could. So only security fixes for packages that the site itself uses would skip the 3-day delay.

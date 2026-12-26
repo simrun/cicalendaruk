@@ -12,14 +12,16 @@
     "check": "prettier --check . && tsc -p . && tsc -p src/site && tsc -p scripts && tsc -p test",
     "test": "node scripts/build.ts && node --test test/*.test.ts && playwright test"
   },
-  "devDependencies": {
-    "@cloudflare/workers-types": "5.20261216.1",
+  "dependencies": {
     "@fullcalendar/core": "6.1.22",
     "@fullcalendar/daygrid": "6.1.22",
+    "ical.js": "2.2.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261216.1",
     "@playwright/test": "1.63.0",
     "@types/node": "22.20.8",
     "esbuild": "0.28.2",
-    "ical.js": "2.2.1",
     "prettier": "3.10.2",
     "typescript": "7.1.2",
     "wrangler": "4.176.1"

@@ -21,8 +21,8 @@
     {
       "binding": "HISTORY",
       "database_name": "cicalendaruk-history-staging",
-      "database_id": "7a77ebe7-a48a-4956-aad1-b8eeaf2e6ad6"
-    }
+      "database_id": "7a77ebe7-a48a-4956-aad1-b8eeaf2e6ad6",
+    },
   ],
   "version_metadata": { "binding": "VERSION" },
   "triggers": { "crons": ["*/5 * * * *"] },

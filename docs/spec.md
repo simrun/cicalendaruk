@@ -67,11 +67,13 @@ flowchart TD
 
 ## Refreshing feeds
 
-| Trigger                               | Refreshes a feed if its copy is older than     |
+| When                                  | Refreshes a feed if its copy is older than     |
 | ------------------------------------- | ---------------------------------------------- |
 | Someone opens a calendar page         | 1 minute                                       |
-| Timer                                 | 30 minutes                                     |
-| A calendar app fetches a subscription | 31 minutes, meaning the timer didn't manage it |
+| Every 5 minutes, on a timer           | 30 minutes                                     |
+| A calendar app fetches a subscription | 45 minutes, meaning the timer didn't manage it |
+
+So copies are normally at most 35 minutes old, or 45 if many feeds are due at once, however recently someone opened a page.
 
 - **The stored copy is always served immediately.** On a page, the new version replaces it a second or two later if anything changed.
 - **Pages ask twice:** first for the stored copy, then to refresh it. The second reply waits for the refresh, and leaves out the events if they haven't changed. So the page always knows whether it's up to date, without having to guess how long to wait.
@@ -215,9 +217,10 @@ A filter is a function that takes an event and returns whether to show it. `src/
 
 - **At runtime:** FullCalendar in the browser, `ical.js` in the Durable Object, and nothing else unless it clearly earns its place.
 - **For development:** TypeScript, Wrangler, esbuild, Prettier and Playwright. Pages use plain CSS, not Tailwind. Tests use Node's own test runner and Wrangler's test harness. Node only runs builds and tests; Cloudflare maintains what runs in production.
+- **Packages can't run scripts when they're installed,** which is how many malicious ones attack. `.npmrc` turns this off, and nothing needs an exception so far. Packages that visitors or the Worker use are under `dependencies`, and tools are under `devDependencies`.
 - **Dependabot updates merge and deploy by themselves when all tests pass.** The tests are therefore the only safety net, so treat gaps in them as production risks.
+- **Wait 3 days before taking new releases (proposed),** since malicious ones are usually caught quickly. Only security fixes for `dependencies` skip this. Dependabot's own delay never applies to security fixes, so a scheduled workflow should merge its pull requests once their newest commit is old enough **(unverified)**. Dependabot only reads its settings from `main`, so this can't be tested before the rewrite is there.
 - **Failed updates should email the maintainers, and need dealing with within 90 days.** Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
-- **Wait a few days before taking new releases,** except security fixes, since malicious releases are usually caught quickly.
 
 ## Tests
 

@@ -112,7 +112,7 @@ async function subscription(
     .map(({ feed }) => feed)
     .filter((feed) => !wanted.without?.includes(feed));
   // The timer should have done this, so it's only a backup.
-  const refreshing = refresh(env, names, locationOf(request), 31 * MINUTE);
+  const refreshing = refresh(env, names, locationOf(request), 45 * MINUTE);
   ctx.waitUntil(refreshing);
 
   let result = await getStore(env).getSubscription(wanted);

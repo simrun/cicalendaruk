@@ -164,9 +164,27 @@ test("the timer refreshes every feed every 30 minutes", async () => {
   }
 });
 
+test("a visit just before the timer runs doesn't leave feeds old", async () => {
+  fillFeeds(site);
+  await refreshAll(site);
+  await site.advance(24 * MINUTE);
+  await site.events("london", "LHR");
+  let oldest = 0;
+  for (let i = 0; i < 24; i++) {
+    await site.advance(5 * MINUTE);
+    const { feeds } = await site.events("london");
+    for (const { checked } of feeds) {
+      oldest = Math.max(oldest, site.now - Date.parse(checked!));
+    }
+    await site.tick();
+  }
+  // 30 minutes, up to 5 for the timer, and 10 more if many are due at once.
+  assert.ok(oldest <= 45 * MINUTE, `${oldest / MINUTE} minutes`);
+});
+
 test("subscriptions only refresh feeds that the timer missed", async () => {
   await site.subscribe("bristol=all");
-  await site.advance(30 * MINUTE);
+  await site.advance(44 * MINUTE);
   await site.subscribe("bristol=all");
   assert.equal(site.feeds.requests.length, 1);
   await site.advance(MINUTE);
