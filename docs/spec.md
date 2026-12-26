@@ -105,7 +105,9 @@ On staging, checking a feed that hasn't changed takes about 2 ms.
 
 ### Keep heavy work out of the Worker
 
-Its 10 ms limit matters more than the Durable Object's, since Cloudflare's docs are clear about it. Refreshing all 7 London feeds in one request first took 8–14 ms on staging, mostly for unzipping them and converting them to text. So the Worker asks for feeds uncompressed, and passes them to the Durable Object without reading them. That takes 4–8 ms, from 8 samples. Other requests take 0–5 ms.
+Its 10 ms limit matters more than the Durable Object's, since Cloudflare's docs are clear about it. Refreshing all 7 London feeds in one request first took 8–14 ms on staging, mostly for unzipping them and converting them to text. So the Worker asks for feeds uncompressed, and passes them to the Durable Object without reading them. That averages about 6 ms: 16 samples took 4–12 ms, with one over 10. Other requests take 0–5 ms.
+
+Cloudflare tolerates occasional overruns. If it did stop a refresh, the page would still show its stored events.
 
 If a page ever needs more feeds than that, it could ask for a few at a time in separate requests.
 
@@ -280,8 +282,8 @@ When adding a test for something important, break the code on purpose to check t
 2. Deploy to staging, and compare every page and subscription URL with the live site.
 3. Import past events from the merged London calendar, which has the only known copy of about 750, using `scripts/import-past-events.ts`. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on 26 December 2026 matched 747, and couldn't match 3.
 4. Set up alert emails. **Remind John to add and verify his email address.**
-5. Send some live traffic to the Worker using a temporary route, then move the domain. Removing the route returns traffic to Pages.
-6. Leave the old site ready to switch back to for a couple of weeks.
+5. Check staging's logs for `exceededCpu`, which means that Cloudflare stopped something for using too much CPU time. Then send some live traffic to the Worker using a temporary route, then move the domain. Removing the route returns traffic to Pages.
+6. Leave the old site ready to switch back to for a couple of weeks. In the first week, look for `exceededCpu` in the Worker's logs.
 7. Turn off the Apps Script. **Never delete its Google calendars.**
 8. Tidy the documents, so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.
 
