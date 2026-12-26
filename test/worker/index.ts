@@ -1,0 +1,115 @@
+// The real Worker, with controls that let tests change the time, stop it
+// partway, and break the things it depends on.
+import { regionConfig } from "../../src/config.ts";
+import type { Env } from "../../src/worker/env.ts";
+import worker from "../../src/worker/index.ts";
+import { CalendarStore as RealStore } from "../../src/worker/store.ts";
+
+// No region needs a filter yet, so add one to test them.
+regionConfig.southwest.feeds[0].filter = (event) =>
+  !event.title.includes("[not in southwest]") &&
+  !(event.recurring && event.days > 1 && event.title.includes("[no long]"));
+
+type Setting =
+  "clock" | "steps per run" | "times stopped" | "history down" | "email down";
+
+export class CalendarStore extends RealStore {
+  constructor(ctx: DurableObjectState, env: Env) {
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS test_settings (key TEXT PRIMARY KEY, value);
+      CREATE TABLE IF NOT EXISTS test_emails (subject TEXT, body TEXT);
+    `);
+    const { HISTORY } = env;
+    super(ctx, {
+      ...env,
+      HISTORY: {
+        prepare: (sql: string) => HISTORY!.prepare(sql),
+        batch: (statements: D1PreparedStatement[]) => {
+          if (this.setting("history down")) throw new Error("D1 is down");
+          return HISTORY!.batch(statements);
+        },
+      } as D1Database,
+    });
+  }
+
+  setting(key: Setting): number | undefined {
+    return this.ctx.storage.sql
+      .exec<{ value: number }>(
+        "SELECT value FROM test_settings WHERE key = ?",
+        key,
+      )
+      .toArray()[0]?.value;
+  }
+
+  set(key: Setting, value: number): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO test_settings VALUES (?, ?)",
+      key,
+      value,
+    );
+  }
+
+  protected override now(): number {
+    return this.setting("clock") ?? Date.now();
+  }
+
+  #steps = 0;
+
+  /** Stops abruptly after "steps per run", like a CPU limit would. */
+  protected override async onStepSaved(): Promise<void> {
+    const limit = this.setting("steps per run");
+    if (!limit || ++this.#steps < limit) return;
+    this.set("times stopped", (this.setting("times stopped") ?? 0) + 1);
+    await this.restart();
+  }
+
+  async restart(): Promise<void> {
+    await this.ctx.storage.sync();
+    this.ctx.abort("Stopped by test");
+  }
+
+  protected override async sendEmail(
+    subject: string,
+    body: string,
+  ): Promise<boolean> {
+    if (this.setting("email down")) throw new Error("Email is down");
+    this.ctx.storage.sql.exec(
+      "INSERT INTO test_emails VALUES (?, ?)",
+      subject,
+      body,
+    );
+    return true;
+  }
+
+  emails(): string[] {
+    return this.ctx.storage.sql
+      .exec<{ subject: string }>("SELECT subject FROM test_emails")
+      .toArray()
+      .map(({ subject }) => subject);
+  }
+
+  /** Alarms can't be called from outside. */
+  runAlarm(): Promise<void> {
+    return this.alarm();
+  }
+
+  /** Acts as if new code was deployed. */
+  async forgetVersion(): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM meta WHERE key = 'version'");
+    await this.ctx.storage.sync();
+  }
+}
+
+export default {
+  ...worker,
+  fetch(request, env, ctx) {
+    const colo = request.headers.get("X-Test-Location") ?? "LHR";
+    return worker.fetch(
+      new Request(request, { cf: { colo } }) as Parameters<
+        typeof worker.fetch
+      >[0],
+      env,
+      ctx,
+    );
+  },
+} satisfies ExportedHandler<Env>;

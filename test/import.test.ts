@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { planImport } from "../scripts/plan-import.ts";
+import {
+  bookwhenEvent,
+  event,
+  FakeFeeds,
+  type FakeEvent,
+} from "./fake-feeds.ts";
+
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+
+/** As the Apps Script writes it. */
+function copied(id: string, title: string, day: string, page = ""): FakeEvent {
+  return event(
+    `${id}@google.com`,
+    title,
+    `${day}T190000Z`,
+    `${day}T210000Z`,
+    `DESCRIPTION:See https://chat.example/x\\n\\n\\n${page}`,
+  );
+}
+
+test("past events are matched to their original feed and ID", () => {
+  const feeds = new FakeFeeds();
+  feeds.events.set("ricknodine", [
+    bookwhenEvent("rick", "s1", "Class", "20261209"),
+  ]);
+  feeds.events.set("london-manual", [
+    event("jam@google.com", "Jam", "20250601T190000Z", "20250601T210000Z"),
+  ]);
+  const current = {
+    ricknodine: feeds.text("ricknodine"),
+    "london-manual": feeds.text("london-manual"),
+  };
+
+  const page = "https://bookwhen.com/rick/e/ev-";
+  feeds.events.set("london-manual", [
+    copied("1", "Class", "20261209", `${page}s1-20261209190000`),
+    copied("2", "Old class", "20250501", `${page}s2-20250501190000`),
+    copied("3", "Cancelled", "20261202", `${page}s3-20261202190000`),
+    copied("4", "Jam", "20250601"),
+    copied("5", "Mystery", "20250101"),
+    copied("6", "Other", "20250102", "https://bookwhen.com/other/e/ev-s4-1"),
+  ]);
+  const plan = planImport(feeds.text("london-manual"), current, NOW);
+
+  assert.deepEqual(plan.unmatched.toSorted(), [
+    "2025-01-01T19:00:00Z Mystery",
+    "2025-01-02T19:00:00Z Other",
+  ]);
+  assert.equal(plan.events.length, 1);
+  const [{ feed, uid, ics }] = plan.events;
+  assert.equal(feed, "ricknodine");
+  assert.equal(uid, "bwnp-rick-ev-s2-20250501190000");
+  assert.match(ics, /^BEGIN:VEVENT\r\nUID:bwnp-rick-ev-s2-20250501190000\r\n/);
+  assert.match(ics, /DESCRIPTION:See https:\/\/chat\.example\/x\r\n/);
+  assert.match(ics, /URL.*:https:\/\/bookwhen\.com\/rick\/e\/ev-s2-/);
+  assert.match(ics, /END:VEVENT\r\n$/);
+});

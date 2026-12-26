@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { event, weeklySeries } from "./fake-feeds.ts";
+import { jam, many, useSite } from "./helpers.ts";
+import { MINUTE } from "./site.ts";
+
+const site = useSite();
+
+test("only events that changed are processed", async () => {
+  site.feeds.events.set("bristol-manual", many(100));
+  await site.events("bristol", "LHR");
+  const versions = () =>
+    site.query<{ uid: string; changed_at: number }>(
+      "SELECT uid, changed_at FROM events ORDER BY uid",
+    );
+  const before = await versions();
+  const [first] = site.feeds.events.get("bristol-manual")!;
+  first.lines[first.lines.length - 1] = "SUMMARY:New name";
+  await site.advance(MINUTE);
+  const shown = await site.shown("bristol", "LHR");
+  assert.ok(shown.some((title) => title.endsWith("New name")));
+  const changed = (await versions()).filter(
+    ({ changed_at }, i) => changed_at !== before[i].changed_at,
+  );
+  assert.deepEqual(changed, [{ uid: first.uid, changed_at: site.now }]);
+});
+
+test("many small updates give the same result as starting again", async () => {
+  // Predictable, so that a failure can be repeated.
+  let seed = 1;
+  const random = (limit: number) => {
+    seed = (seed * 48271) % 0x7fffffff;
+    return seed % limit;
+  };
+  let events = [...many(30), ...weeklySeries()];
+  for (let round = 0; round < 12; round++) {
+    events = events.filter(() => random(10) > 0);
+    for (const e of events) {
+      if (random(6) === 0) e.lines[2] = `SUMMARY:Edited in round ${round}`;
+    }
+    events.push(...many(random(6), `Round ${round}`));
+    site.feeds.events.set("bristol-manual", events);
+    await site.advance(MINUTE);
+    await site.events("bristol", "LHR");
+  }
+  const result = async () => ({
+    shown: (await site.events("bristol", "LHR")).feeds[0].events,
+    // The time of the last change is meant to differ.
+    subscription: (await (await site.subscribe("bristol=all")).text()).replace(
+      /DTSTAMP.*/g,
+      "",
+    ),
+  });
+  const updated = await result();
+  assert.ok(updated.shown!.length > 20);
+
+  await site.reset();
+  site.feeds.events.set("bristol-manual", events);
+  assert.deepEqual(await result(), updated);
+});
+
+test("work that's stopped partway is finished later", async () => {
+  const first = many(95);
+  const second = [
+    ...first.slice(50).map((e) => ({ ...e, lines: [...e.lines] })),
+    ...many(45, "New"),
+    ...weeklySeries(),
+  ];
+  for (const e of second.slice(0, 20)) e.lines[2] = "SUMMARY:Edited";
+
+  interface Result {
+    stops: number;
+    shown: string[];
+    subscription: string;
+    history: string[];
+  }
+  const run = async (steps: number): Promise<Result> => {
+    await site.reset();
+    site.feeds.events.set("bristol-manual", first);
+    await site.events("bristol", "LHR");
+    const before = (await site.shown("bristol")).join();
+
+    site.feeds.events.set("bristol-manual", second);
+    await site.stopAfter(steps);
+    for (let runs = 0; ; runs++) {
+      assert.ok(runs < 100, "It isn't making progress");
+      await site.advance(MINUTE);
+      const finished = await site.events("bristol", "LHR").then(
+        () => true,
+        () => false,
+      );
+      // Nobody sees half of the changes.
+      const shown = (await site.shown("bristol")).join();
+      if (shown !== before && steps) {
+        assert.equal(shown, expected.shown.join(), `after ${runs} runs`);
+      }
+      assert.equal((await site.subscribe("bristol=all")).status, 200);
+      if (finished) break;
+    }
+    await site.finishWork();
+    const stops = await (await site.store()).setting("times stopped");
+    return {
+      stops: stops ?? 0,
+      shown: await site.shown("bristol"),
+      subscription: (
+        await (await site.subscribe("bristol=all")).text()
+      ).replace(/DTSTAMP.*/g, ""),
+      history: (await site.history())
+        .map(({ change, uid }) => `${change} ${uid}`)
+        .sort(),
+    };
+  };
+
+  const { stops: none, ...expected } = await run(0);
+  assert.equal(none, 0);
+  for (const steps of [1, 2, 5]) {
+    const { stops, ...actual } = await run(steps);
+    assert.ok(stops > 1, `${stops} stops`);
+    assert.deepEqual(actual, expected, `stopping after ${steps}`);
+  }
+});
+
+test("a first copy that's stopped partway isn't shown", async () => {
+  site.feeds.events.set("bristol-manual", many(95));
+  await site.stopAfter(1);
+  for (let i = 0; i < 3; i++) {
+    await site.advance(MINUTE);
+    await site.events("bristol", "LHR").catch(() => {});
+    const { feeds } = await site.events("bristol");
+    assert.deepEqual([feeds[0].checked, feeds[0].events], [null, []]);
+    assert.equal((await site.subscribe("bristol=all")).status, 503);
+  }
+  await site.stopAfter(0);
+  await site.finishWork();
+  await site.advance(MINUTE);
+  assert.equal((await site.shown("bristol", "LHR")).length, 95);
+});
+
+test("an alarm finishes work without another refresh", async () => {
+  site.feeds.events.set("bristol-manual", many(35));
+  // Stops once everything is saved, but not yet processed.
+  await site.stopAfter(1);
+  await site.events("bristol", "LHR").catch(() => {});
+  await site.finishWork();
+  assert.equal((await site.shown("bristol")).length, 35);
+  assert.equal(site.feeds.requests.length, 1);
+});
+
+test("one unreadable event doesn't affect the others", async () => {
+  const broken = { uid: "broken@google.com", lines: ["DTSTART:nonsense"] };
+  site.feeds.events.set("bristol-manual", [jam, broken]);
+  assert.equal((await site.shown("bristol", "LHR")).length, 1);
+  assert.equal((await site.subscribe("bristol=all")).status, 200);
+  await site.finishWork();
+  assert.deepEqual(await (await site.store()).emails(), [
+    "An event in bristol-manual couldn't be read",
+  ]);
+});
+
+test("filters hide events, including past ones, in one region", async () => {
+  site.feeds.events.set("bristol-manual", [
+    jam,
+    event("1@google.com", "Old [not in southwest]", "20250101", "20250102"),
+    event(
+      "2@google.com",
+      "Course [no long]",
+      "20270101",
+      "20270102",
+      "RRULE:FREQ=DAILY;COUNT=5",
+    ),
+    event("3@google.com", "Class [no long]", "20270101", "20270102"),
+  ]);
+  assert.equal((await site.shown("bristol", "LHR")).length, 1 + 1 + 5 + 1);
+  assert.deepEqual(await site.shown("southwest", "LHR"), [
+    "2026-12-18T19:00:00 Jam",
+    "2027-01-01 Class [no long]",
+  ]);
+  const titles = async (query: string) =>
+    (await (await site.subscribe(query)).text()).match(/SUMMARY/g)?.length;
+  assert.equal(await titles("bristol=all"), 3); // One is too old.
+  assert.equal(await titles("southwest=all"), 2);
+});
+
+test("large feeds are stored in several rows", async () => {
+  const events = many(300);
+  for (const e of events) e.lines.push(`DESCRIPTION:${"é".repeat(5000)}`);
+  site.feeds.events.set("bristol-manual", events);
+  assert.equal((await site.shown("bristol", "LHR")).length, 300);
+  const text = await (await site.subscribe("bristol=all")).text();
+  assert.equal(text.match(/BEGIN:VEVENT/g)?.length, 300);
+  const [{ chunks }] = await site.query<{ chunks: number }>(
+    `SELECT count(*) AS chunks FROM outputs
+      WHERE format = 'ics' AND region = 'bristol' AND state = 'live'`,
+  );
+  assert.ok(chunks > 1);
+});

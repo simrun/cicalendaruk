@@ -48,12 +48,15 @@ export function findLink(event: {
   if (location && !isMapUrl.test(location)) return location;
 
   let { description } = event;
+  let hidden: string | undefined;
   // Google's descriptions are sometimes plain text, like:
   //     'Prev line\nhttps://domain.com/path?a=b&c=d#hash\nNext line'
   // and sometimes HTML, like:
   //     'Prev line<br><a href="https://domain.com/path?a=b&amp;c=d#hash">https://domain.com/path?a=b&amp;c=d#hash</a><br>Next line'
   // We have to detect which in order to know how to decode it!
   if (/<br>|<\/a>/.test(description)) {
+    // In case the text doesn't show it, like <a href="…">Book here</a>.
+    hidden = /<a [^>]*href="([^"]*)"/i.exec(description)?.[1];
     description = decodeEntities(
       description
         // These can break up an otherwise valid URL.
@@ -68,7 +71,7 @@ export function findLink(event: {
   const urls = description.match(
     /\b(?:https?:\/\/[^'"\s.]+[.:]|www\.)[^'"\s]+[\w)\/]/gu,
   );
-  if (!urls) return location;
+  if (!urls) return webUrl(decodeEntities(hidden ?? "")) ?? location;
 
   let found = urls.find((candidate) => !isMapUrl.test(candidate)) ?? urls[0];
   if (!/^https?:\/\//.test(found)) found = "https://" + found;
