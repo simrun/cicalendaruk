@@ -16,7 +16,10 @@ type Setting =
   | "step delay"
   | "times stopped"
   | "history down"
-  | "email down";
+  | "email down"
+  | "no history"
+  | "no email"
+  | "preview";
 
 export class CalendarStore extends RealStore {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -25,15 +28,21 @@ export class CalendarStore extends RealStore {
       CREATE TABLE IF NOT EXISTS test_emails (subject TEXT, body TEXT);
     `);
     const { HISTORY } = env;
+    const isSet = (key: Setting) =>
+      ctx.storage.sql
+        .exec("SELECT 1 FROM test_settings WHERE key = ? AND value", key)
+        .toArray().length > 0;
+    const history = {
+      prepare: (sql: string) => HISTORY!.prepare(sql),
+      batch: (statements: D1PreparedStatement[]) => {
+        if (this.setting("history down")) throw new Error("D1 is down");
+        return HISTORY!.batch(statements);
+      },
+    } as D1Database;
     super(ctx, {
       ...env,
-      HISTORY: {
-        prepare: (sql: string) => HISTORY!.prepare(sql),
-        batch: (statements: D1PreparedStatement[]) => {
-          if (this.setting("history down")) throw new Error("D1 is down");
-          return HISTORY!.batch(statements);
-        },
-      } as D1Database,
+      HISTORY: isSet("no history") ? undefined : history,
+      PREVIEW: isSet("preview") ? "true" : undefined,
     });
   }
 
@@ -74,17 +83,20 @@ export class CalendarStore extends RealStore {
     this.ctx.abort("Stopped by test");
   }
 
+  protected override canSendEmail(): boolean {
+    return !this.setting("no email");
+  }
+
   protected override async sendEmail(
     subject: string,
     body: string,
-  ): Promise<boolean> {
+  ): Promise<void> {
     if (this.setting("email down")) throw new Error("Email is down");
     this.ctx.storage.sql.exec(
       "INSERT INTO test_emails VALUES (?, ?)",
       subject,
       body,
     );
-    return true;
   }
 
   emails(): string[] {
@@ -92,6 +104,10 @@ export class CalendarStore extends RealStore {
       .exec<{ subject: string }>("SELECT subject FROM test_emails")
       .toArray()
       .map(({ subject }) => subject);
+  }
+
+  hasAlarm(): Promise<boolean> {
+    return this.ctx.storage.getAlarm().then((time) => time !== null);
   }
 
   /** Alarms can't be called from outside. */

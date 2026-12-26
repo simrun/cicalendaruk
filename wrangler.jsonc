@@ -6,7 +6,7 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
-  "preview_urls": false,
+  "preview_urls": true,
   "assets": {
     "directory": "dist",
     "not_found_handling": "404-page",
@@ -25,6 +25,16 @@
     },
   ],
   "version_metadata": { "binding": "VERSION" },
+  // Other branches get a preview, which needs its own copy of these settings.
+  // Its Durable Object is separate from staging's, and timers don't run.
+  "previews": {
+    "vars": { "PREVIEW": "true" },
+    "durable_objects": {
+      "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
+    },
+    "version_metadata": { "binding": "VERSION" },
+    "observability": { "enabled": true },
+  },
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true },
 }

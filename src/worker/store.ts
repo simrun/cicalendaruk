@@ -137,16 +137,18 @@ export class CalendarStore extends DurableObject<Env> {
     return Date.now();
   }
   protected async onStepSaved(): Promise<void> {}
-  protected async sendEmail(subject: string, text: string): Promise<boolean> {
+  protected canSendEmail(): boolean {
     const { EMAIL, ALERTS_FROM, ALERTS_TO } = this.env;
-    if (!EMAIL || !ALERTS_FROM || !ALERTS_TO) return false;
-    await EMAIL.send({
-      from: { email: ALERTS_FROM, name: "CI Calendar UK" },
-      to: ALERTS_TO.split(",").map((address) => address.trim()),
+    return Boolean(EMAIL && ALERTS_FROM && ALERTS_TO);
+  }
+  protected async sendEmail(subject: string, text: string): Promise<void> {
+    const { EMAIL, ALERTS_FROM, ALERTS_TO } = this.env;
+    await EMAIL!.send({
+      from: { email: ALERTS_FROM!, name: "CI Calendar UK" },
+      to: ALERTS_TO!.split(",").map((address) => address.trim()),
       subject,
       text,
     });
-    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -469,6 +471,7 @@ export class CalendarStore extends DurableObject<Env> {
         uid,
       );
     }
+    if (this.env.PREVIEW) return;
     this.#sql.exec(
       `INSERT INTO outbox (id, at, feed, uid, change, ics)
         VALUES (?, ?, ?, ?, ?, ?)`,
@@ -816,7 +819,13 @@ export class CalendarStore extends DurableObject<Env> {
           EXISTS (SELECT 1 FROM alerts WHERE sent_at IS NULL) AS emails`,
       )
       .one();
-    if (this.#nextStep() || waiting.history || waiting.emails) {
+    // If history or email isn't set up, trying again won't help. The next
+    // deployment or timer checks again.
+    if (
+      this.#nextStep() ||
+      (waiting.history && this.env.HISTORY) ||
+      (waiting.emails && this.canSendEmail())
+    ) {
       await this.ctx.storage.setAlarm(Date.now());
     } else {
       await this.ctx.storage.deleteAlarm();
@@ -836,7 +845,7 @@ export class CalendarStore extends DurableObject<Env> {
     });
   }
 
-  /** Copies changes to the history. Returns false if it should wait. */
+  /** Copies changes to the history. Returns false if it should try again. */
   async #saveHistory(): Promise<boolean> {
     const rows = this.#sql
       .exec<HistoryRow & { sequence: number }>(
@@ -844,7 +853,7 @@ export class CalendarStore extends DurableObject<Env> {
       )
       .toArray();
     if (!rows.length) return true;
-    if (!this.env.HISTORY) return false;
+    if (!this.env.HISTORY) return true;
     try {
       if (!this.#historyReady) await createHistory(this.env.HISTORY);
       this.#historyReady = true;
@@ -880,7 +889,9 @@ export class CalendarStore extends DurableObject<Env> {
     this.#sql.exec("DELETE FROM alerts WHERE problem = ?", problem);
   }
 
+  /** Returns false if it should try again. */
   async #sendAlerts(): Promise<boolean> {
+    if (!this.canSendEmail()) return true;
     const alerts = this.#sql
       .exec<{ problem: string; subject: string; body: string }>(
         "SELECT * FROM alerts WHERE sent_at IS NULL LIMIT 10",
@@ -888,7 +899,7 @@ export class CalendarStore extends DurableObject<Env> {
       .toArray();
     for (const { problem, subject, body } of alerts) {
       try {
-        if (!(await this.sendEmail(subject, body))) return false;
+        await this.sendEmail(subject, body);
       } catch (error) {
         console.error("Couldn't send an alert", error);
         return false;

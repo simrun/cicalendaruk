@@ -139,3 +139,49 @@ test("a feed can be empty when past events are imported", async () => {
   assert.equal((await site.shown("brighton", "LHR")).length, 1);
   assert.equal((await site.subscribe("brighton=all")).status, 200);
 });
+
+test("previews don't keep changes for a history they don't have", async () => {
+  await (await site.store()).set("preview", 1);
+  await (await site.store()).set("no history", 1);
+  await site.restart();
+  site.feeds.events.set("bristol-manual", [jam]);
+  assert.equal((await site.shown("bristol", "LHR")).length, 1);
+  const [{ waiting }] = await site.query<{ waiting: number }>(
+    "SELECT count(*) AS waiting FROM outbox",
+  );
+  assert.equal(waiting, 0);
+  assert.equal(await (await site.store()).hasAlarm(), false);
+});
+
+test("changes wait if the history is missing by mistake", async () => {
+  await (await site.store()).set("no history", 1);
+  await site.restart();
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.events("bristol", "LHR");
+  // There's no point in trying over and over.
+  assert.equal(await (await site.store()).hasAlarm(), false);
+  await site.advance(2 * HOUR);
+  await site.tick();
+  await (await site.store()).runAlarm();
+  const alert = "Event history isn't being saved";
+  assert.ok((await (await site.store()).emails()).includes(alert));
+
+  await (await site.store()).set("no history", 0);
+  await site.restart();
+  assert.equal((await site.history("bristol-manual")).length, 1);
+});
+
+test("alerts wait, without retrying, until email is set up", async () => {
+  await (await site.store()).set("no email", 1);
+  site.feeds.events.set("bristol-manual", [
+    { uid: "broken", lines: ["DTSTART:nonsense"] },
+  ]);
+  await site.events("bristol", "LHR");
+  await site.finishWork();
+  assert.equal(await (await site.store()).hasAlarm(), false);
+  assert.deepEqual(await (await site.store()).emails(), []);
+  await (await site.store()).set("no email", 0);
+  await site.tick();
+  await (await site.store()).runAlarm();
+  assert.equal((await (await site.store()).emails()).length, 1);
+});

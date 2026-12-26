@@ -166,7 +166,7 @@ Updates deploy without review, and malicious releases are usually caught quickly
 
 ## 26. Use a separate Worker for staging, not Worker Previews
 
-26 December 2026 · Claude proposed, John agreed
+26 December 2026 · Claude proposed, John agreed · changed by entry 42
 
 Timers don't run in Previews, and refreshing on a timer is a large part of what needs testing. A separate Worker behaves like production.
 
@@ -261,3 +261,11 @@ Feeds that other websites import keep "CI Calendar", so it's more obvious where 
 26 December 2026 · John
 
 Connecting the Worker to whichever branch is being worked on would mean changing Cloudflare's settings each time. It also lets us push work without deploying it.
+
+## 42. Give every branch a preview, as well as staging
+
+26 December 2026 · John
+
+Changes entry 26. Timers don't run in previews, but they're still useful for checking everything else. Staging stays, for testing timers.
+
+Claude, for John, chose to give previews no history database, and to say so in their settings. If staging or production ever lacks a database, that's a mistake, so changes wait and an alert is raised.
