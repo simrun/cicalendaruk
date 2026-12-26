@@ -17,6 +17,7 @@ const MINUTE = 60 * 1000;
 
 type Store = DurableObjectStub<CalendarStore>;
 
+/** Don't reuse the result, as it stops working if the store restarts. */
 function getStore(env: Env): Store {
   // The hint only matters the first time, when it's created.
   return env.STORE.getByName("main", { locationHint: "weur" });
@@ -46,11 +47,10 @@ export default {
   },
 
   async scheduled(_controller, env) {
-    const store = getStore(env);
     // Timers don't say where they run. This is only used to avoid locations
     // that failed recently, so it's fine to treat them as one location.
-    await refresh(env, store, feedNames, "timer", 30 * MINUTE, 3);
-    await store.tidyUp();
+    await refresh(env, feedNames, "timer", 30 * MINUTE, 3);
+    await getStore(env).tidyUp();
   },
 } satisfies ExportedHandler<Env>;
 
@@ -69,23 +69,34 @@ async function regionEvents(
   params: URLSearchParams,
   env: Env,
 ): Promise<Response> {
-  const store = getStore(env);
   const known = params.get("refresh");
   if (known !== null) {
     const names = regionConfig[region].feeds.map(({ feed }) => feed);
-    await refresh(env, store, names, locationOf(request), MINUTE);
-    if (await store.isRefreshing(names)) {
-      // Another visitor is already fetching some, so give that a chance.
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    const update = () => refresh(env, names, locationOf(request), MINUTE);
+    await update();
+    if (await getStore(env).isRefreshing(names)) {
+      // Another visitor is already fetching some, so wait for that.
+      for (
+        let i = 0;
+        i < 20 && (await getStore(env).isRefreshing(names));
+        i++
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      // If their location was blocked, try from this one.
+      await update();
     }
   }
-  return new Response(await store.getRegionEvents(region, known ?? undefined), {
-    headers: {
-      "Cache-Control": "no-store",
-      "Content-Type": "application/json; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
+  return new Response(
+    await getStore(env).getRegionEvents(region, known ?? undefined),
+    {
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+      },
     },
-  });
+  );
 }
 
 async function subscription(
@@ -97,24 +108,17 @@ async function subscription(
   const wanted = findSubscription(params);
   if (!wanted) return notFound();
 
-  const store = getStore(env);
   const names = regionConfig[wanted.region].feeds
     .map(({ feed }) => feed)
     .filter((feed) => !wanted.without?.includes(feed));
   // The timer should have done this, so it's only a backup.
-  const refreshing = refresh(
-    env,
-    store,
-    names,
-    locationOf(request),
-    31 * MINUTE,
-  );
+  const refreshing = refresh(env, names, locationOf(request), 31 * MINUTE);
   ctx.waitUntil(refreshing);
 
-  let result = await store.getSubscription(wanted);
+  let result = await getStore(env).getSubscription(wanted);
   if (!result) {
     await refreshing;
-    result = await store.getSubscription(wanted);
+    result = await getStore(env).getSubscription(wanted);
   }
   if (!result) {
     // It must be an error. Apps could treat an incomplete calendar as meaning
@@ -142,21 +146,35 @@ async function subscription(
   return new Response(result.body, { headers });
 }
 
-/** Refreshes whichever feeds the store chooses, if any. */
+/**
+ * Refreshes whichever feeds the store chooses, if any. A problem with one is
+ * logged, and doesn't affect the others.
+ */
 async function refresh(
   env: Env,
-  store: Store,
   candidates: FeedName[],
   location: string,
   maxAge: number,
   limit?: number,
 ): Promise<void> {
-  const chosen = await store.chooseFeeds(candidates, location, maxAge, limit);
+  const chosen = await getStore(env).chooseFeeds(
+    candidates,
+    location,
+    maxAge,
+    limit,
+  );
   await Promise.all(
     chosen.map(async (feed) => {
       const text = await fetchCalendar(env, feed, location);
-      if (text === undefined) await store.fetchFailed(feed, location);
-      else await store.save(feed, text);
+      try {
+        if (text === undefined) await getStore(env).fetchFailed(feed, location);
+        else await getStore(env).save(feed, text);
+      } catch (error) {
+        console.error("Couldn't save feed", feed, error);
+        await getStore(env)
+          .fetchFailed(feed, location)
+          .catch(() => {});
+      }
     }),
   );
 }

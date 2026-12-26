@@ -158,6 +158,16 @@ test("a changed date appears even without the rest of its series", () => {
   assert.deepEqual(startsOf(weeklySeries()[1]), ["2026-12-17T20:00:00"]);
 });
 
+test("two events that share an ID are both kept", () => {
+  assert.deepEqual(
+    startsOf(
+      event("a", "One", "20260701T190000", "20260701T210000"),
+      event("a", "Two", "20260702T190000", "20260702T210000"),
+    ),
+    ["2026-07-01T19:00:00", "2026-07-02T19:00:00"],
+  );
+});
+
 test("a rule's last date is included if it's before the end time", () => {
   const until = (time: string) =>
     startsOf(
@@ -206,6 +216,11 @@ test("repeating for ever stops at the horizon", () => {
     ),
   );
   assert.ok(silly.occurrences.length <= 2000);
+  const long = process(
+    event("a", "Daily", "20200101", "20200102", "RRULE:FREQ=DAILY"),
+  );
+  assert.equal(long.occurrences.length, 2000);
+  assert.equal(long.occurrences.at(-1)?.start, "2028-01-15");
 });
 
 test("extra dates are included, and cancelled events aren't", () => {

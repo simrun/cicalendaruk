@@ -3,7 +3,14 @@ import { test } from "node:test";
 
 import { feedNames } from "../src/config.ts";
 import { event, weeklySeries, type FakeEvent } from "./fake-feeds.ts";
-import { intensive, jam, refreshAll, waitFor, useSite } from "./helpers.ts";
+import {
+  fillFeeds,
+  intensive,
+  jam,
+  refreshAll,
+  useSite,
+  waitFor,
+} from "./helpers.ts";
 import { DAY, HOUR, MINUTE, START } from "./site.ts";
 
 const site = useSite();
@@ -88,6 +95,52 @@ test("feeds are fetched at most once a minute", async () => {
   await site.advance(1);
   await site.events("bristol", "LHR");
   assert.equal(site.feeds.requests.length, 2);
+});
+
+test("a visitor waits for someone else's refresh", async () => {
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.events("bristol", "LHR");
+  site.feeds.events.set("bristol-manual", [jam, intensive]);
+  await site.advance(MINUTE);
+  site.feeds.delay = 2500;
+  const first = site.shown("bristol", "LHR");
+  await waitFor(() => site.feeds.requests.length === 2);
+  assert.equal((await site.shown("bristol", "MAN")).length, 2);
+  assert.equal(site.feeds.requests.length, 2);
+  await first;
+
+  // If that fails, they try themselves.
+  await site.advance(MINUTE);
+  site.feeds.delay = 300;
+  site.feeds.fault = "captcha";
+  const blocked = site.events("bristol", "LHR");
+  await waitFor(() => site.feeds.requests.length === 3);
+  const second = site.events("bristol", "MAN");
+  await blocked;
+  site.feeds.fault = undefined;
+  assert.equal(
+    (await second).feeds[0].checked,
+    new Date(site.now).toISOString(),
+  );
+});
+
+test("a feed that can't be saved doesn't affect anything else", async () => {
+  fillFeeds(site);
+  await refreshAll(site);
+  await site.stopAfter(1);
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.advance(HOUR);
+  const { feeds } = await site.events("southwest", "LHR");
+  assert.ok(feeds.every((feed) => feed.checked));
+
+  // The timer still does its other jobs.
+  await site.advance(DAY);
+  await site.stopAfter(0);
+  await site.tick();
+  const [{ value }] = await site.query<{ value: string }>(
+    "SELECT value FROM meta WHERE key = 'day'",
+  );
+  assert.equal(value, new Date(site.now).toISOString().slice(0, 10));
 });
 
 test("the first request for a page doesn't wait for a refresh", async () => {

@@ -86,10 +86,13 @@ test("work that's stopped partway is finished later", async () => {
     let stops = 0;
     for (;;) {
       assert.ok(stops < 100, "It isn't making progress");
-      await site.advance(MINUTE);
-      const finished = await site.events("bristol", "LHR").then(
-        () => true,
-        () => false,
+      await site.advance(15 * MINUTE);
+      await site.events("bristol", "LHR");
+      const [{ finished }] = await site.query<{ finished: number }>(
+        `SELECT checked_at = ${site.now} AND
+          NOT EXISTS (SELECT 1 FROM todo_events) AND
+          NOT EXISTS (SELECT 1 FROM todo_outputs) AS finished
+          FROM feeds WHERE name = 'bristol-manual'`,
       );
       // Nobody sees half of the changes.
       const shown = (await site.shown("bristol")).join();
@@ -126,15 +129,15 @@ test("a first copy that's stopped partway isn't shown", async () => {
   site.feeds.events.set("bristol-manual", many(95));
   await site.stopAfter(1);
   for (let i = 0; i < 3; i++) {
-    await site.advance(MINUTE);
-    await site.events("bristol", "LHR").catch(() => {});
+    await site.advance(15 * MINUTE);
+    await site.events("bristol", "LHR");
     const { feeds } = await site.events("bristol");
     assert.deepEqual([feeds[0].checked, feeds[0].events], [null, []]);
     assert.equal((await site.subscribe("bristol=all")).status, 503);
   }
   await site.stopAfter(0);
   await site.finishWork();
-  await site.advance(MINUTE);
+  await site.advance(15 * MINUTE);
   assert.equal((await site.shown("bristol", "LHR")).length, 95);
 });
 
@@ -144,7 +147,7 @@ test("changes that are only partly saved aren't shown the next day", async () =>
   const before = await site.shown("bristol");
   site.feeds.events.set("bristol-manual", many(95, "Other"));
   await site.stopAfter(1);
-  await site.advance(MINUTE);
+  await site.advance(15 * MINUTE);
   await site.events("bristol", "LHR").catch(() => {});
   await site.stopAfter(0);
   // Every subscription is rebuilt each day, but this feed isn't ready.
@@ -165,7 +168,7 @@ test("events don't disappear while they expire or return", async () => {
   await site.stopAfter(1);
   for (const events of [[other], [old, other]]) {
     site.feeds.events.set("brighton-movingstillness", events);
-    await site.advance(MINUTE);
+    await site.advance(15 * MINUTE);
     await site.events("brighton", "LHR").catch(() => {});
     for (let i = 0; i < 8; i++) {
       const shown = await site.shown("brighton");

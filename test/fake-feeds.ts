@@ -26,6 +26,10 @@ export class FakeFeeds {
   faultyFeeds: FeedName[] = [...feedNames];
   /** Every feed that was fetched, in order. */
   requests: FeedName[] = [];
+  /** Whether Google's feeds define a time zone other than London's. */
+  definesParis = true;
+  /** How long each response takes, in milliseconds. */
+  delay = 0;
   /** Changes on every fetch, like the real ones do. */
   #fetches = 0;
 
@@ -48,6 +52,7 @@ export class FakeFeeds {
         throw new Error(`Tests must not contact ${url}`);
       }
       this.requests.push(name);
+      await new Promise((resolve) => setTimeout(resolve, this.delay));
       return this.#respond(name);
     };
   }
@@ -114,7 +119,9 @@ export class FakeFeeds {
       "X-WR-CALNAME:Sample",
       "X-WR-TIMEZONE:Europe/London",
       ...zone("Europe/London", "+0000", "+0100", isGoogle),
-      ...(isGoogle ? zone("Europe/Paris", "+0100", "+0200", true) : []),
+      ...(isGoogle && this.definesParis
+        ? zone("Europe/Paris", "+0100", "+0200", true)
+        : []),
       ...events.flat(),
       "END:VCALENDAR",
       "",

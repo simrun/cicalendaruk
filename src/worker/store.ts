@@ -277,9 +277,12 @@ export class CalendarStore extends DurableObject<Env> {
         format,
       )
       .toArray();
-    const ready = (["live", "past"] as const).every((state) =>
-      rows.some((row) => row.state === state),
-    );
+    // Importing past events isn't enough. We need a copy of the feed itself.
+    const ready =
+      this.#feed(feed).checked_at !== null &&
+      (["live", "past"] as const).every((state) =>
+        rows.some((row) => row.state === state),
+      );
     if (!ready) return { hash: "0" };
     const bodies = rows.map((row) => row.body).filter(Boolean);
     return {
@@ -350,7 +353,7 @@ export class CalendarStore extends DurableObject<Env> {
     });
   }
 
-  /** Lets another location try straight away. */
+  /** Also for when saving fails. Lets another location try straight away. */
   fetchFailed(feed: FeedName, location: string): void {
     this.#sql.exec(
       "INSERT OR REPLACE INTO failures (location, feed, until) VALUES (?, ?, ?)",
@@ -372,6 +375,7 @@ export class CalendarStore extends DurableObject<Env> {
   async #saveChanges(feed: FeedName, text: string): Promise<void> {
     const now = this.now();
     const { events, timeZones } = splitCalendar(text);
+    const previous = this.#feed(feed);
 
     const added: string[] = [];
     const changed: string[] = [];
@@ -410,7 +414,7 @@ export class CalendarStore extends DurableObject<Env> {
     // been cancelled, so keep showing them for a while.
     let emptySince: number | null = null;
     if (events.size === 0 && removed.length > 0) {
-      emptySince = this.#feed(feed).empty_since ?? now;
+      emptySince = previous.empty_since ?? now;
       this.#raise(
         `empty:${feed}`,
         `Every event vanished from ${feed}`,
@@ -452,10 +456,11 @@ export class CalendarStore extends DurableObject<Env> {
           time_zones = ? WHERE name = ?`,
         now,
         emptySince,
-        JSON.stringify(timeZones),
+        // Keep old ones, for events that we still have but the feed doesn't.
+        JSON.stringify({ ...JSON.parse(previous.time_zones), ...timeZones }),
         feed,
       );
-      if (changes.length || !this.#hasOutputs(feed)) {
+      if (changes.length || previous.checked_at === null) {
         // When an event moves between these, add it before removing it.
         this.#queueOutputs(
           feed,
@@ -633,14 +638,6 @@ export class CalendarStore extends DurableObject<Env> {
     }
   }
 
-  #hasOutputs(feed: FeedName): boolean {
-    return (
-      this.#sql
-        .exec("SELECT 1 FROM outputs WHERE feed = ? LIMIT 1", feed)
-        .toArray().length > 0
-    );
-  }
-
   /** Does any outstanding work, one saved step at a time. */
   async #work(): Promise<void> {
     if (this.#nextStep()) {
@@ -816,7 +813,7 @@ export class CalendarStore extends DurableObject<Env> {
               SELECT feed, uid FROM events WHERE continues = 1`,
           );
           for (const feed of feedNames) {
-            if (this.#hasOutputs(feed)) {
+            if (this.#feed(feed).checked_at !== null) {
               this.#queueOutputs(feed, ["past", "live"]);
             }
           }

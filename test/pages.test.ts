@@ -128,6 +128,16 @@ test("subscriptions only define the time zones they need, once", async () => {
     "Europe/Paris",
   ]);
   assert.deepEqual(await zones("gloucestershire=all"), ["Europe/London"]);
+
+  // While we keep showing events that the feed has lost, so must their zones.
+  site.feeds.events.set("bristol-manual", []);
+  site.feeds.definesParis = false;
+  await site.advance(HOUR);
+  await site.events("bristol", "LHR");
+  assert.deepEqual(await zones("bristol=all"), [
+    "Europe/London",
+    "Europe/Paris",
+  ]);
 });
 
 test("subscriptions are never partial", async () => {

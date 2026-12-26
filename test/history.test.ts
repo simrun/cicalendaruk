@@ -95,7 +95,16 @@ test("past events can be imported, but only with the token", async () => {
       ?.checked,
     null,
   );
+  // Not even after the daily rebuild.
+  site.feeds.fault = "error";
+  site.feeds.faultyFeeds = ["ricknodine"];
   await site.events("london", "LHR");
+  await site.tick();
+  await site.finishWork();
+  assert.equal((await site.subscribe("london=all")).status, 503);
+  site.feeds.fault = undefined;
+  await site.events("london", "MAN");
+  assert.equal((await site.subscribe("london=all")).status, 200);
   const again = await send([
     past("s0-1"),
     past("s0-2"),
@@ -113,4 +122,20 @@ test("past events can be imported, but only with the token", async () => {
   await site.finishWork();
   const changes = (await site.history("ricknodine")).map((row) => row.change);
   assert.deepEqual(changes, ["imported", "added", "imported"]);
+});
+
+test("a feed can be empty when past events are imported", async () => {
+  await site.fetch("/import", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token" },
+    body: JSON.stringify([
+      {
+        feed: "brighton-movingstillness",
+        uid: "past",
+        ics: "BEGIN:VEVENT\r\nUID:past\r\nDTSTART:20260601T180000Z\r\nSUMMARY:Past\r\nEND:VEVENT\r\n",
+      },
+    ]),
+  });
+  assert.equal((await site.shown("brighton", "LHR")).length, 1);
+  assert.equal((await site.subscribe("brighton=all")).status, 200);
 });

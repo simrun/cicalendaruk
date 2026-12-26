@@ -92,8 +92,10 @@ export interface ProcessedEvent {
   continues: boolean;
 }
 
-/** Stops a rule such as "every second" from running for ever. */
+/** Keep the latest dates, if there are more than this. */
 const MAX_OCCURRENCES = 2000;
+/** Stops a rule such as "every second" from running for ever. */
+const MAX_STEPS = 10_000; // 27 years of a daily event
 
 /**
  * Parses an event, and works out its dates up to `horizon`.
@@ -110,8 +112,10 @@ export function processEvent(
     `BEGIN:VCALENDAR\r\n${text}END:VCALENDAR`,
   ) as JCalComponent;
   const versions = components.filter(([name]) => name === "vevent").map(read);
-  const active = versions.filter((version) => !version.cancelled);
-  const main = versions.find((version) => !version.recurrenceId) ?? versions[0];
+  // There should only be one, but don't lose any if two share an ID.
+  const mains = versions.filter((version) => !version.recurrenceId);
+  const changedDates = versions.filter((version) => version.recurrenceId);
+  const main = mains[0] ?? changedDates[0];
   if (!main) throw new Error("No event found");
 
   const occurrences: Occurrence[] = [];
@@ -128,29 +132,33 @@ export function processEvent(
     });
   };
 
-  // Changed dates replace the date they were originally on.
-  const replaced = new Set(main.excluded);
-  for (const version of versions) {
-    if (version === main) continue;
-    replaced.add(wallIn(version.recurrenceId!, main));
-    if (active.includes(version)) add(version, version.wall);
-  }
-
-  const { walls, continues } = main.recurrenceId
-    ? { walls: [main.wall], continues: false }
-    : repeats(main, horizon);
-  if (active.includes(main)) {
-    for (const wall of walls) {
-      if (main.recurrenceId || !replaced.has(wall)) add(main, wall);
+  let continues = false;
+  let lastStart = main.wall;
+  for (const version of mains) {
+    // Changed dates replace the date they were originally on.
+    const replaced = new Set(version.excluded);
+    for (const { recurrenceId } of changedDates) {
+      replaced.add(wallIn(recurrenceId!, version));
     }
+    const dates = repeats(version, horizon);
+    continues ||= dates.continues;
+    if (version === main) lastStart = dates.walls.at(-1) ?? main.wall;
+    if (version.cancelled) continue;
+    for (const wall of dates.walls) {
+      if (!replaced.has(wall)) add(version, wall);
+    }
+  }
+  for (const version of changedDates) {
+    if (!version.cancelled) add(version, version.wall);
   }
 
   const firstStart = fromWall(inLondon(main.wall, main), LONDON);
   const firstEnd = fromWall(inLondon(main.wall + main.duration, main), LONDON);
   const span =
-    main.rules.some((rule) => rule.freq === "DAILY") && walls.length > 1
-      ? walls.at(-1)! + main.duration - main.wall
-      : main.duration;
+    main.duration +
+    (main.rules.some((rule) => rule.freq === "DAILY")
+      ? lastStart - main.wall
+      : 0);
   const stamp = new Date(changedAt).toISOString().replace(/[-:]|\.\d+/g, "");
 
   return {
@@ -280,6 +288,7 @@ function repeats(
   const walls = new Set(version.extra);
   if (!version.rules.length) walls.add(version.wall);
   let continues = false;
+  let steps = 0;
   const start = icalTime(version.wall, version.isDate);
   for (const rule of version.rules) {
     // The library ignores time zones here, so give it local time.
@@ -299,14 +308,17 @@ function repeats(
         date.minute,
         date.second,
       );
-      if (wall > horizon || walls.size >= MAX_OCCURRENCES) {
+      if (wall > horizon || ++steps > MAX_STEPS) {
         continues = true;
         break;
       }
       walls.add(wall);
     }
   }
-  return { walls: [...walls].sort((a, b) => a - b), continues };
+  return {
+    walls: [...walls].sort((a, b) => a - b).slice(-MAX_OCCURRENCES),
+    continues,
+  };
 }
 
 type RecurData = Parameters<typeof ICAL.Recur.fromData>[0];
