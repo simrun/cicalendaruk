@@ -258,11 +258,11 @@ test("links on the subscribe pages are right", async ({ site, page }) => {
     await page.getByText("Other", { exact: true }).click();
     await expect(page.locator("details")).toContainText([`“${name}”`]);
   };
-  await check("london=all&restofuk=multiday", "CI Calendar London & UK");
+  await check("london=all&restofuk=multiday", "CI London & UK");
   await page.getByLabel("Include rest of UK").uncheck();
-  await check("london=all", "CI Calendar London");
+  await check("london=all", "CI London");
   await page.getByLabel("Include rest of UK").check();
-  await check("london=all&restofuk=multiday", "CI Calendar London & UK");
+  await check("london=all&restofuk=multiday", "CI London & UK");
 });
 
 test("every address on the subscribe pages works", async ({ site, page }) => {

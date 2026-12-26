@@ -134,7 +134,13 @@ test("other websites can import single feeds", async () => {
   for (const name of names) {
     const response = await site.fetch(`/feeds/${name}.ics`);
     assert.equal(response.status, 200);
-    const titles = [...(await response.text()).matchAll(/SUMMARY:(.*)\r/g)];
+    const text = await response.text();
+    assert.ok(
+      text.includes(
+        `\r\nX-WR-CALNAME:${feedFiles[name as keyof typeof feedFiles].calendarName}\r\n`,
+      ),
+    );
+    const titles = [...text.matchAll(/SUMMARY:(.*)\r/g)];
     assert.deepEqual(
       titles.map((match) => match[1]),
       [`Event from ${name}`],

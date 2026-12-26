@@ -238,7 +238,7 @@ DanceResource and ConsciousDance use 9 of them between them, which helps people 
 
 ## 38. Name every calendar "CI Calendar …"
 
-26 December 2026 · John
+26 December 2026 · John · replaced by entry 40
 
 Bristol's was an email address, and Brighton's was "CI Schedule", though its page said "Brighton Contact Improvisation". They're now "CI Calendar Bristol" and "CI Calendar Brighton".
 
@@ -247,3 +247,11 @@ Bristol's was an email address, and Brighton's was "CI Schedule", though its pag
 26 December 2026 · Claude, for John · not yet reviewed
 
 85 days relied on Bookwhen's undocumented 3-month limit. If that got shorter, expiring events would have looked as if organisers had removed them, usually too few at once to send an alert.
+
+## 40. Name subscriptions "CI" plus the region
+
+26 December 2026 · John
+
+Replaces entry 38. For example, "CI London" and "CI South West". "Calendar" adds nothing inside a calendar app, long names get cut off, and the pattern works for new regions without abbreviations.
+
+Feeds that other websites import keep "CI Calendar", so it's more obvious where they came from. A feed within a region is written like a breadcrumb, such as "CI Calendar London > Rick Nodine".

@@ -185,12 +185,12 @@ export interface Subscription extends CalendarFile {
 export const subscriptions: Subscription[] = [
   {
     query: "brighton=all",
-    calendarName: "CI Calendar Brighton",
+    calendarName: "CI Brighton",
     region: "brighton",
   },
   {
     query: "bristol=all",
-    calendarName: "CI Calendar Bristol",
+    calendarName: "CI Bristol",
     region: "bristol",
   },
   {
@@ -200,19 +200,19 @@ export const subscriptions: Subscription[] = [
   },
   {
     query: "southwest=all",
-    calendarName: "CI Calendar South West",
+    calendarName: "CI South West",
     region: "southwest",
   },
   {
     query: "london=all",
-    calendarName: "CI Calendar London",
+    calendarName: "CI London",
     region: "london",
     without: ["uk-manual"],
   },
   {
     // "multiday" describes what organisers put in this feed. We don't check.
     query: "london=all&restofuk=multiday",
-    calendarName: "CI Calendar London & UK",
+    calendarName: "CI London & UK",
     region: "london",
   },
 ];
@@ -251,37 +251,37 @@ export const feedFiles = {
     only: "bristol-manual",
   },
   ricknodine: {
-    calendarName: "CI Calendar London (Rick Nodine)",
+    calendarName: "CI Calendar London > Rick Nodine",
     region: "london",
     only: "ricknodine",
   },
   cigoldsmiths: {
-    calendarName: "CI Calendar London (CI Goldsmiths)",
+    calendarName: "CI Calendar London > CI Goldsmiths",
     region: "london",
     only: "cigoldsmiths",
   },
   mariechabert: {
-    calendarName: "CI Calendar London (Marie Chabert)",
+    calendarName: "CI Calendar London > Marie Chabert",
     region: "london",
     only: "mariechabert",
   },
   markrietema: {
-    calendarName: "CI Calendar London (Mark Rietema)",
+    calendarName: "CI Calendar London > Mark Rietema",
     region: "london",
     only: "markrietema",
   },
   "london-movingstillness": {
-    calendarName: "CI Calendar London (Moving Stillness)",
+    calendarName: "CI Calendar London > Moving Stillness",
     region: "london",
     only: "london-movingstillness",
   },
   "london-manual": {
-    calendarName: "CI Calendar London (other organisers)",
+    calendarName: "CI Calendar London > Other organisers",
     region: "london",
     only: "london-manual",
   },
   "uk-manual": {
-    calendarName: "CI Calendar UK (outside London)",
+    calendarName: "CI Calendar UK > Outside London",
     region: "london",
     only: "uk-manual",
   },
