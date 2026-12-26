@@ -11,7 +11,6 @@ import {
   type RegionName,
 } from "../config.ts";
 import type { Env } from "./env.ts";
-import { isCompleteCalendar } from "./ics.ts";
 import type { CalendarStore } from "./store.ts";
 
 export { CalendarStore } from "./store.ts";
@@ -187,12 +186,11 @@ async function refresh(
   );
   await Promise.all(
     chosen.map(async (feed) => {
-      const text = await fetchCalendar(env, feed, location);
-      try {
-        if (text === undefined) await getStore(env).fetchFailed(feed, location);
-        else await getStore(env).save(feed, text);
-      } catch (error) {
+      const saved = await refreshFeed(env, feed, location).catch((error) => {
         console.error("Couldn't save feed", feed, error);
+        return false;
+      });
+      if (!saved) {
         await getStore(env)
           .fetchFailed(feed, location)
           .catch(() => {});
@@ -202,39 +200,36 @@ async function refresh(
 }
 
 /**
- * Returns undefined if we don't get a complete calendar. Don't assume that every
- * response is one: Google sometimes returns a CAPTCHA page instead, when it
- * blocks Cloudflare's shared IP addresses.
+ * Passes a feed to the store without reading it, since the free plan gives
+ * Workers much less CPU time than Durable Objects. The store checks that it's a
+ * calendar.
  */
-async function fetchCalendar(
+async function refreshFeed(
   env: Env,
   feed: FeedName,
   location: string,
-): Promise<string | undefined> {
+): Promise<boolean> {
   // Never log the address, or an error that might include it.
   const url = env[feeds[feed].secret];
   if (!url) {
     console.error(`Missing secret ${feeds[feed].secret}`);
-    return;
+    return false;
   }
-  let problem = "network error or timeout";
-  try {
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(10_000),
-      cache: "no-store",
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(10_000),
+    cache: "no-store",
+  }).catch(() => undefined);
+  if (!response?.ok || !response.body) {
+    console.error({
+      message: "Couldn't fetch feed",
+      feed,
+      location,
+      status: response?.status ?? "network error or timeout",
     });
-    const text = await response.text();
-    if (response.ok && isCompleteCalendar(text)) return text;
-    problem = `status ${response.status}, ${text.length} characters`;
-  } catch {
-    // Reported below.
+    await response?.body?.cancel();
+    return false;
   }
-  console.error({
-    message: "Didn't get a complete calendar",
-    feed,
-    location,
-    problem,
-  });
+  return getStore(env).save(feed, response.body, location);
 }
 
 /** Adds past events. See scripts/import-past-events.ts. */

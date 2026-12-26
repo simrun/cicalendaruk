@@ -21,6 +21,7 @@ import {
 import {
   CALENDAR_FOOTER,
   calendarHeader,
+  isCompleteCalendar,
   processEvent,
   splitCalendar,
 } from "./ics.ts";
@@ -105,6 +106,8 @@ export class CalendarStore extends DurableObject<Env> {
   /** Makes jobs that wait for storage run one at a time. */
   #lastJob: Promise<unknown> = Promise.resolve();
   #historyReady = false;
+  /** Whether an alarm has started, but is waiting for another job. */
+  #alarmIsWaiting = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -155,7 +158,7 @@ export class CalendarStore extends DurableObject<Env> {
   // Reading
 
   /** Events for a region's page, as JSON. See RegionEvents. */
-  getRegionEvents(region: RegionName, knownVersion?: string): string {
+  getRegionEvents(region: RegionName, knownVersion?: string): Uint8Array {
     const parts = regionConfig[region].feeds.map(({ feed }) => ({
       feed,
       ...this.#output(region, feed, "json"),
@@ -178,14 +181,16 @@ export class CalendarStore extends DurableObject<Env> {
       if (version === knownVersion) return json;
       return `${json.slice(0, -1)},"events":[${body ?? ""}]}`;
     });
-    return `{"version":"${version}","feeds":[${entries.join()}]}`;
+    return encode(`{"version":"${version}","feeds":[${entries.join()}]}`);
   }
 
   /**
    * Returns null if we've never had a copy of one of the feeds. Never leave a
    * feed out, since calendar apps would think that its events were deleted.
    */
-  getCalendarFile(file: CalendarFile): { body: string; etag: string } | null {
+  getCalendarFile(
+    file: CalendarFile,
+  ): { body: Uint8Array; etag: string } | null {
     const { region, calendarName } = file;
     const bodies: string[] = [];
     const hashes: string[] = [];
@@ -203,7 +208,7 @@ export class CalendarStore extends DurableObject<Env> {
       .filter((id) => text.includes(`TZID=${id}`))
       .map((id) => timeZones[id]);
     return {
-      body: calendarHeader(calendarName, used) + text + CALENDAR_FOOTER,
+      body: encode(calendarHeader(calendarName, used) + text + CALENDAR_FOOTER),
       etag: hashes.join("-"),
     };
   }
@@ -312,12 +317,32 @@ export class CalendarStore extends DurableObject<Env> {
     this.#sql.exec("UPDATE feeds SET attempted_at = 0 WHERE name = ?", feed);
   }
 
-  /** Saves a complete calendar that the caller fetched. */
-  save(feed: FeedName, text: string): Promise<void> {
-    return this.#oneAtATime(async () => {
+  /**
+   * Saves a calendar that the caller fetched. Returns false if it isn't a
+   * complete one. Google sometimes returns a CAPTCHA page instead, even with a
+   * success status, when it blocks Cloudflare's shared IP addresses.
+   */
+  async save(
+    feed: FeedName,
+    body: ReadableStream<Uint8Array>,
+    location: string,
+  ): Promise<boolean> {
+    // The connection can fail or time out partway.
+    const text = await new Response(body).text().catch(() => "");
+    if (!isCompleteCalendar(text)) {
+      console.error({
+        message: "Didn't get a complete calendar",
+        feed,
+        location,
+        characters: text.length,
+      });
+      return false;
+    }
+    await this.#oneAtATime(async () => {
       await this.#saveChanges(feed, text);
       await this.#work();
     });
+    return true;
   }
 
   async #saveChanges(feed: FeedName, text: string): Promise<void> {
@@ -602,7 +627,7 @@ export class CalendarStore extends DurableObject<Env> {
   async #work(): Promise<void> {
     if (this.#nextStep()) {
       // In case we're stopped partway.
-      await this.ctx.storage.setAlarm(Date.now() + 30 * SECOND);
+      await this.#setAlarm(Date.now() + 30 * SECOND);
       for (let i = 0; i < STEPS_PER_RUN; i++) {
         const step = this.#nextStep();
         if (!step) break;
@@ -812,6 +837,16 @@ export class CalendarStore extends DurableObject<Env> {
     });
   }
 
+  /** Replaces the alarm, or removes it if the time is null. */
+  async #setAlarm(time: number | null): Promise<void> {
+    // Changing it would cancel an alarm that's waiting for another job. That
+    // one does all outstanding work anyway, and Cloudflare retries it if we're
+    // stopped first.
+    if (this.#alarmIsWaiting) return;
+    if (time === null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(time);
+  }
+
   async #scheduleAlarm(): Promise<void> {
     const waiting = this.#sql
       .exec<{ history: number; emails: number }>(
@@ -826,22 +861,24 @@ export class CalendarStore extends DurableObject<Env> {
       (waiting.history && this.env.HISTORY) ||
       (waiting.emails && this.canSendEmail())
     ) {
-      await this.ctx.storage.setAlarm(Date.now());
+      await this.#setAlarm(Date.now());
     } else {
-      await this.ctx.storage.deleteAlarm();
+      await this.#setAlarm(null);
     }
   }
 
   override alarm(): Promise<void> {
+    this.#alarmIsWaiting = true;
     return this.#oneAtATime(async () => {
       // Cloudflare gives up on an alarm that fails several times, so always set
       // another one first. It's cancelled if we finish everything.
-      await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+      this.#alarmIsWaiting = false;
+      await this.#setAlarm(Date.now() + MINUTE);
       await this.#work();
       if (this.#nextStep()) return;
       const finished = [await this.#saveHistory(), await this.#sendAlerts()];
       if (finished.every(Boolean)) await this.#scheduleAlarm();
-      else await this.ctx.storage.setAlarm(Date.now() + 5 * MINUTE);
+      else await this.#setAlarm(Date.now() + 5 * MINUTE);
     });
   }
 
@@ -932,11 +969,13 @@ export class CalendarStore extends DurableObject<Env> {
   }
 }
 
+/** Sending bytes saves the Worker from having to encode them. */
+function encode(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
 async function hash(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text),
-  );
+  const digest = await crypto.subtle.digest("SHA-256", encode(text));
   return [...new Uint8Array(digest, 0, 5)]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
