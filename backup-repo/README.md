@@ -10,7 +10,7 @@ A weekly copy of the permanent record of every event on [cicalendar.uk](https://
 
 1. Create a private repository containing this folder's files, including `.github`.
 2. In Cloudflare, create an account API token that only has **D1 > Read**.
-3. In the private repository, under **Settings > Secrets and variables > Actions**, add these secrets: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+3. In the private repository, under **Settings > Secrets and variables > Actions**, add `CLOUDFLARE_API_TOKEN` as a secret and `CLOUDFLARE_ACCOUNT_ID` as a variable.
 4. A maintainer edits the `cron` line in `.github/workflows/back-up.yml` **from their own GitHub account**, such as by changing the minute. GitHub emails whoever last changed that line if the workflow fails, so if Claude did, nobody would hear about it.
 5. Run the workflow, and check that it succeeds and that `staging/` is there.
 

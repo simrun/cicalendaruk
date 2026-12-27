@@ -13,7 +13,7 @@ As of 27 December 2026, **the live site is still the old one**: a Next.js app on
 - **Alert emails** are ready, but the subdomain and addresses aren't set up in Cloudflare.
 - **Past events** have been imported into staging, but that included 107 [leftover copies](#when-events-disappear) and missed 11 events from May 2024. Running the importer again fixes both. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
-- **Backups** have a private repo, with one backup of staging made by hand. Its weekly workflow can't run until John adds its secrets.
+- **Backups** have a private repo, with one backup of staging made by hand. Its weekly workflow can't run until John adds its API token.
 - **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
 - Things marked **(unverified)**.
 
@@ -324,7 +324,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - **It has to be run again.** On 27 December 2026 it added 688 events, which all reached the history. But 107 were leftovers that it couldn't recognise yet, and it read the London & UK calendar, which starts 2 weeks later than the London one. A trial run on copies of the real calendars would now remove those 107 and add 11 events from May 2024, leaving 592.
    - It needs the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses instead. `ICS_URL_LONDON` should be `https://cicalendar.uk/subscribe.ics?london=all`.
    - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.
-3. **Back up the history.** The private repo exists. John does the remaining steps in [its README](../backup-repo/README.md#setting-it-up): adding the secrets, changing the schedule so that John gets its emails, and running the workflow. _Undo:_ delete the repo.
+3. **Back up the history.** The private repo exists. John does the remaining steps in [its README](../backup-repo/README.md#setting-it-up): adding the API token and account ID, changing the schedule so that John gets its emails, and running the workflow. _Undo:_ delete the repo.
 4. **Check staging.** Claude looks for `exceededCpu` in its logs, which means that Cloudflare stopped something for using too much CPU time, and compares every subscription and `/feeds` address with the live site. Someone with an iPhone subscribes to staging, to check that it works. John reviews the decisions marked "not yet reviewed".
 
 ### Create production

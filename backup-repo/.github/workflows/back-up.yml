@@ -34,7 +34,7 @@ jobs:
           node-version-file: site/.nvmrc
       - run: node site/scripts/back-up-history.ts "backup/$SITE"
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Commit new rows
         working-directory: backup
