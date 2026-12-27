@@ -13,6 +13,7 @@ As of 26 December 2026, **the live site is still the old one**: a Next.js app on
 - **Alert emails** are written and tested, but not connected. They need the domain and addresses set up in Cloudflare.
 - **Past events** haven't been imported. The importer is ready: `scripts/import-past-events.ts`.
 - **Dependabot** isn't set up. A GitHub workflow runs the tests on every branch except `main`.
+- **Backups** are ready, but the private repo doesn't exist yet.
 - **Production** isn't configured. `wrangler.jsonc` only describes staging.
 - Things marked **(unverified)**.
 
@@ -155,11 +156,17 @@ A private, append-only record of every change to every feed. Once Bookwhen drops
 - **Append-only:** database triggers reject updates and deletes, so a bug can't rewrite history. An administrator could still remove the triggers on purpose.
 - **No change is lost if D1 is down.** The Durable Object saves each change to an outbox along with the live data, and clears it once D1 confirms. Each change has a unique ID, so retrying can't duplicate it.
 - **Private:** the website has no route to it. Administrators can query it in the Cloudflare dashboard, and coding agents with a read-only API token.
-- **Removing personal data:** organisers may ask us to erase something they deleted. That's a deliberate manual step: drop the trigger and redact the row. The site restores the trigger when it next restarts, such as after a deployment. Record that it was done, but not what was removed.
+- **Removing personal data:** organisers may ask us to erase something they deleted. That's a deliberate manual step: drop the trigger and set the row's `ics` to an empty string. The site restores the trigger when it next restarts, such as after a deployment. Then do the same in the backup, and remove the old version from its Git history, as [its README](../backup-repo/README.md#erasing-personal-data) explains. Record that it was done, but not what was removed.
 
 Why D1: it's separate from the Durable Object, free up to 500 MB per database, and easy to query. R2 can lock files against deletion, but isn't enabled on the account and is harder to search. A private Git repo would need the site to hold a write token.
 
-D1 can only be restored to points in the last 7 days on the free plan, so an occasional export elsewhere is worth considering.
+#### Backup
+
+D1 can only be restored to points in the last 7 days on the free plan, and can't be restored at all if someone deletes the database. So a workflow in a **private** GitHub repo adds new rows to text files there every week. [`backup-repo/`](../backup-repo/README.md) has that repo's files, and explains how to set it up.
+
+- **It fails rather than lose anything.** It compares every row already backed up with the database. If any is missing or different, it changes nothing, and GitHub emails whoever last changed the schedule.
+- **Each site has its own folder,** tied to one database, so staging and production can't be mixed.
+- **It only needs a token that can read D1.** Cloudflare's own export needs one that can write, and blocks the database while it runs.
 
 ## When events disappear
 

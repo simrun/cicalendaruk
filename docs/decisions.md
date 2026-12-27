@@ -293,3 +293,9 @@ Restoring sends the history of each event to the site, which works out its state
 27 December 2026 · Claude proposed, John agreed
 
 Changes entry 6. Even with all history, London's subscription should be smaller than on the old site.
+
+## 47. Back up the history to a private GitHub repo every week
+
+27 December 2026 · Claude proposed, John agreed
+
+The history is the only copy of many events, and D1's free plan only goes back 7 days. Text files with one row per line give small diffs, and don't depend on Cloudflare. The script is in this repo so that it's tested with everything else, but it never writes here, because this repo is public.

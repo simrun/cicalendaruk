@@ -1,61 +1,37 @@
-// Restores a site's events from a history database, which can belong to another
-// site. It only says what it would do, unless you add --restore.
+// Restores a site's events from a history database, or from a backup of one. It
+// can belong to another site. This only says what it would do, unless you add
+// --restore.
 //
 //   node scripts/restore-history.ts https://site.example <database ID> [--restore]
+//   node scripts/restore-history.ts https://site.example <backup>/staging [--restore]
 //
-// Needs CLOUDFLARE_ACCOUNT_ID, and a CLOUDFLARE_API_TOKEN that can read D1. To
-// restore, it also needs IMPORT_TOKEN, with the same value as the Worker's
+// To read a database, it needs CLOUDFLARE_ACCOUNT_ID, and a CLOUDFLARE_API_TOKEN
+// that can read D1. To restore, it needs IMPORT_TOKEN, with the same value as the Worker's
 // IMPORT_TOKEN secret. Delete that afterwards.
 //
 // It's safe to run again. Events that the site already has don't change, except
 // for the time that calendar apps are told they last changed.
-import { batchHistory, summarise } from "./batch-history.ts";
-import type { HistoryRow } from "../src/worker/history.ts";
+import { stat } from "node:fs/promises";
 
-const [site, database, option] = process.argv.slice(2);
-if (!site || !database || (option && option !== "--restore")) {
+import { batchHistory, summarise } from "./batch-history.ts";
+import { readBackup, readDatabase } from "./history-source.ts";
+
+const [site, source, option] = process.argv.slice(2);
+if (!site || !source || (option && option !== "--restore")) {
   console.error(
-    "Usage: restore-history.ts <site address> <database ID> [--restore]",
+    "Usage: restore-history.ts <site address> <database ID or backup folder> [--restore]",
   );
   process.exit(1);
 }
 
-const { CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, IMPORT_TOKEN } =
-  process.env;
+const { IMPORT_TOKEN } = process.env;
 
-async function readRows(
-  after: number,
-): Promise<(HistoryRow & { n: number })[]> {
-  const response = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${database}/query`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        sql: "SELECT rowid AS n, * FROM history WHERE rowid > ? ORDER BY rowid LIMIT 500",
-        params: [after],
-      }),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(`Couldn't read the history: status ${response.status}`);
-  }
-  const { result } = (await response.json()) as {
-    result: { results: (HistoryRow & { n: number })[] }[];
-  };
-  return result[0].results;
-}
-
-const rows: HistoryRow[] = [];
-for (let after = 0; ;) {
-  const page = await readRows(after);
-  if (!page.length) break;
-  after = page.at(-1)!.n;
-  for (const { n, ...row } of page) rows.push(row);
-}
+const isBackup = await stat(source).then(
+  (stats) => stats.isDirectory(),
+  () => false,
+);
+const rows = isBackup ? await readBackup(source) : await readDatabase(source);
+if (!rows.length) throw new Error("There's no history there");
 
 console.log(`Read ${rows.length} changes. Events to restore:`);
 for (const [feed, { current, past }] of summarise(rows)) {
