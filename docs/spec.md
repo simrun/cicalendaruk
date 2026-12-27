@@ -125,6 +125,8 @@ Large jobs, such as the first import, a new filter or a big change, mark events 
 - **`await` storage between batches.** Writes with no `await` between them are saved as a single unit, so a stopped run could lose them all.
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
 
+Cloudflare sometimes logs an alarm as `canceled`, probably because another job rescheduled it just as it was starting. That's harmless, since the rescheduled one does the same work, but Cloudflare's metrics count it as an error.
+
 Saving progress after a CPU limit is **(unverified)**, because the local runtime doesn't enforce the limit. The tests simulate it by aborting the Durable Object after every step.
 
 **On staging**, the first load of every feed took up to 119 ms in one call, and Cloudflare didn't stop it.
