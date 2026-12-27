@@ -278,13 +278,13 @@ John edited an event and reloaded, but the feed had been fetched 32 seconds befo
 
 ## 44. Hide unfinished copies of Bookwhen events
 
-27 December 2026 · Claude proposed, after John found them · not yet reviewed
+27 December 2026 · Claude proposed, after John found them
 
 Bookwhen's feeds include duplicated events before the organiser has renamed them. The Apps Script kept 48 of these for ever, so the importer leaves them out too, along with two that had been renamed but not yet moved to the right date.
 
 ## 45. Restore by adding events, not replacing them
 
-27 December 2026 · Claude, for John · not yet reviewed
+27 December 2026 · Claude proposed, John agreed
 
 Restoring sends the history of each event to the site, which works out its state. That's safe to run on a site that's already in use, and more than once. It lets production start from staging's history, so that events which expire before the launch aren't lost.
 
@@ -302,7 +302,7 @@ The history is the only copy of many events, and D1's free plan only goes back 7
 
 ## 48. Tell each Worker which site it is
 
-27 December 2026 · Claude, for John · not yet reviewed
+27 December 2026 · Claude proposed, John agreed
 
 A `SITE` setting of `production`, `staging` or `preview` replaces the one that only previews had. Alerts use it, so nobody mistakes a problem on staging for one on the live site.
 
@@ -310,7 +310,7 @@ Maintainers' tools are all under `/admin/`, which doesn't exist unless `ADMIN_TO
 
 ## 49. Test each update against the current `main` before merging it
 
-27 December 2026 · Claude, for John · not yet reviewed
+27 December 2026 · Claude proposed, John agreed
 
 GitHub's own automatic merging relies on checks that might have used an older `main`, and Cloudflare deploys `main` without waiting for tests. So a daily workflow tests the exact result, one update at a time. The part that runs the new packages can't write to the repo.
 
@@ -318,7 +318,7 @@ GitHub could turn that workflow off after 60 quiet days, so the private backup r
 
 ## 50. Check the settings before each deployment
 
-27 December 2026 · John asked for this; Claude chose how · not yet reviewed
+27 December 2026 · John asked for this; Claude chose how
 
 Workers Builds replaces the Worker's name in the settings, so a wrong deploy command could give production staging's database. A check that runs with every deployment catches that whichever command is used. Staging's settings are the default, so that leaving out an option isn't dangerous.
 
@@ -329,6 +329,8 @@ Workers Builds replaces the Worker's name in the settings, so a wrong deploy com
 A route can cover a few addresses at first, and removing it returns visitors to the old site without waiting for DNS. A custom domain can do neither, but it's needed once the Pages project has gone.
 
 The rewrite has to be on `main` before launch, because that's what production deploys. So Pages stops building `main` first. We're turning off its deployments rather than changing its production branch, as Cloudflare doesn't document what that does to the site that's already deployed.
+
+Cloudflare's migration guide, which the design session found, describes the same approach.
 
 ## 52. Refresh when someone comes back to a page
 
@@ -347,3 +349,9 @@ We considered replacing the descriptions of events over 13 months old with a lin
 27 December 2026 · John
 
 Loading it month by month would add complexity for little gain. The design session measured London on a simulated slow phone: events took 1.02 seconds to appear with all history, 1.01 without the past events still to be imported, and 0.88 with only nearby months.
+
+## 55. Send alerts from a subdomain
+
+27 December 2026 · John
+
+Emails come from `alerts.cicalendar.uk`, so that the rules for alerts don't cover the main domain. We might use that for a mailing list later.

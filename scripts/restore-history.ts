@@ -15,6 +15,7 @@ import { stat } from "node:fs/promises";
 
 import { batchHistory, summarise } from "./batch-history.ts";
 import { readBackup, readDatabase } from "./history-source.ts";
+import { postToAdmin } from "./post-to-admin.ts";
 
 const [site, source, option] = process.argv.slice(2);
 if (!site || !source || (option && option !== "--restore")) {
@@ -23,8 +24,6 @@ if (!site || !source || (option && option !== "--restore")) {
   );
   process.exit(1);
 }
-
-const { ADMIN_TOKEN } = process.env;
 
 const isBackup = await stat(source).then(
   (stats) => stats.isDirectory(),
@@ -41,15 +40,9 @@ for (const [feed, { current, past }] of summarise(rows)) {
 if (option === "--restore") {
   let restored = 0;
   for (const batch of batchHistory(rows)) {
-    const response = await fetch(new URL("/admin/restore", site), {
-      method: "POST",
-      headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
-      body: JSON.stringify(batch),
-    });
-    if (!response.ok) {
-      throw new Error(`Restoring failed with status ${response.status}`);
-    }
-    restored += ((await response.json()) as { restored: number }).restored;
+    restored += (
+      await postToAdmin<{ restored: number }>(site, "/admin/restore", batch)
+    ).restored;
   }
   console.log(`Restored ${restored}. The rest were already there.`);
 }

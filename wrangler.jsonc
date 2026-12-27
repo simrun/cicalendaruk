@@ -31,10 +31,10 @@
   "send_email": [
     {
       "name": "EMAIL",
-      "allowed_sender_addresses": ["alerts@cicalendar.uk"],
+      "allowed_sender_addresses": ["noreply@alerts.cicalendar.uk"],
     },
   ],
-  "vars": { "SITE": "staging", "ALERTS_FROM": "alerts@cicalendar.uk" },
+  "vars": { "SITE": "staging", "ALERTS_FROM": "noreply@alerts.cicalendar.uk" },
   "version_metadata": { "binding": "VERSION" },
   // Other branches get a preview, which needs its own copy of these settings.
   // Its Durable Object is separate from staging's, and timers don't run.
@@ -70,10 +70,13 @@
       "send_email": [
         {
           "name": "EMAIL",
-          "allowed_sender_addresses": ["alerts@cicalendar.uk"],
+          "allowed_sender_addresses": ["noreply@alerts.cicalendar.uk"],
         },
       ],
-      "vars": { "SITE": "production", "ALERTS_FROM": "alerts@cicalendar.uk" },
+      "vars": {
+        "SITE": "production",
+        "ALERTS_FROM": "noreply@alerts.cicalendar.uk",
+      },
       "version_metadata": { "binding": "VERSION" },
     },
   },

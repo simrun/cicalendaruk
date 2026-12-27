@@ -47,6 +47,11 @@ test("production has everything that staging does, but its own history", () => {
   assert.deepEqual(production.vars, { ...rawConfig.vars, SITE: "production" });
   assert.equal(rawConfig.vars?.SITE, "staging");
 
+  // Cloudflare refuses to send from any other address.
+  assert.deepEqual(rawConfig.send_email?.[0].allowed_sender_addresses, [
+    rawConfig.vars?.ALERTS_FROM,
+  ]);
+
   const [stagingHistory] = rawConfig.d1_databases!;
   const [history] = production.d1_databases!;
   assert.equal(history.binding, stagingHistory.binding);

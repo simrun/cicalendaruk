@@ -9,6 +9,7 @@
 import { feedNames, feeds, type FeedName } from "../src/config.ts";
 import { isCompleteCalendar } from "../src/worker/ics.ts";
 import { planImport } from "./plan-import.ts";
+import { postToAdmin } from "./post-to-admin.ts";
 
 const [site, option] = process.argv.slice(2);
 if (!site || (option && option !== "--import")) {
@@ -46,15 +47,10 @@ if (unmatched.length) {
 if (option === "--import") {
   let added = 0;
   for (let i = 0; i < events.length; i += 10) {
-    const response = await fetch(new URL("/admin/import", site), {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` },
-      body: JSON.stringify(events.slice(i, i + 10)),
-    });
-    if (!response.ok) {
-      throw new Error(`Import failed with status ${response.status}`);
-    }
-    added += ((await response.json()) as { added: number }).added;
+    const batch = events.slice(i, i + 10);
+    added += (
+      await postToAdmin<{ added: number }>(site, "/admin/import", batch)
+    ).added;
   }
   console.log(`Added ${added}. The rest were already there.`);
 }

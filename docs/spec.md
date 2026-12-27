@@ -10,8 +10,8 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 
 As of 27 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
-- **Alert emails** are ready, but the domain and addresses aren't set up in Cloudflare.
-- **Past events** haven't been imported. The importer is ready: `scripts/import-past-events.ts`.
+- **Alert emails** are ready, but the subdomain and addresses aren't set up in Cloudflare.
+- **Past events** have been imported into staging. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** have a private repo, with one backup of staging made by hand. Its weekly workflow can't run until John adds its secrets.
 - **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
@@ -127,7 +127,7 @@ Large jobs, such as the first import, a new filter or a big change, mark events 
 - **`await` storage between batches.** Writes with no `await` between them are saved as a single unit, so a stopped run could lose them all.
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
 
-Cloudflare sometimes logs an alarm as `canceled`, probably because another job rescheduled it just as it was starting. That's harmless, since the rescheduled one does the same work, but Cloudflare's metrics count it as an error.
+Cloudflare sometimes logs an alarm as `canceled`, probably because another job rescheduled it just as it was starting. During the import into staging, that was 80 of 161. It's harmless, since the rescheduled one does the same work, and all 688 events still reached the history. But Cloudflare's metrics count it as an error.
 
 Saving progress after a CPU limit is **(unverified)**, because the local runtime doesn't enforce the limit. The tests simulate it by aborting the Durable Object after every step.
 
@@ -198,7 +198,7 @@ The site emails the maintainers when:
 
 It sends one email per problem, not one per attempt. Each says whether it's about the live site or staging. Previews don't send any.
 
-[Cloudflare Email Service](https://developers.cloudflare.com/email-service/) is free for sending to verified addresses. Emails come from `alerts@cicalendar.uk`, so the domain needs onboarding under Email Sending, and each maintainer has to verify their address. The addresses go in the Worker's `ALERTS_TO` secret, separated by commas. Keep them out of this public repo. Until that's set, alerts wait.
+[Cloudflare Email Service](https://developers.cloudflare.com/email-service/) is free for sending to verified addresses. Emails come from `noreply@alerts.cicalendar.uk`. Only that subdomain needs onboarding under Email Sending, because onboarding adds a DMARC record that makes others reject emails that Cloudflare didn't send, and we might want a mailing list on the main domain. Each maintainer has to verify their address. The addresses go in the Worker's `ALERTS_TO` secret, separated by commas. Keep them out of this public repo. Until that's set, alerts wait.
 
 To check that it works, `scripts/send-test-alert.ts` sends a test and reports any problem.
 
@@ -223,7 +223,7 @@ This can't report the site being completely down.
 - **The code holds the only list of them.** Today that's `src/app/subscribe.ics/route.ts`; the rewrite should replace its logic with one plain list. Comments there must say never to remove an entry, and to check with a maintainer before adding one, because we'd have to support it forever.
 - **Any other parameters return 404,** so we can add options later without changing what existing URLs mean.
 - **`restofuk=multiday` doesn't check length.** Organisers police this themselves, and it has worked: of 13 events, only one arguably didn't belong.
-- **They include every event we know of,** with its full description. With all history, London & UK is about 1,655 KB, or 208 KB compressed. On the old site it was 1,752 KB, or 360 KB compressed.
+- **They include every event we know of,** with its full description. With all history, London & UK is about 1,657 KB, or 211 KB compressed. On the old site it was 1,752 KB, or 360 KB compressed.
 - **Never return a partial calendar as a success.** Apps would treat missing events as deleted. With no stored copy at all, return a 5xx error.
 - **Output is stable:** the same events give the same file, so apps can skip downloading it if they support `ETag` **(unverified for Apple)**. Events need a `DTSTAMP`, so use the time the event last changed.
 - **Leave out a feed's own time zone definitions,** except for zones other than London, and send a complete one for London.
@@ -306,12 +306,13 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Prepare
 
-1. **Set up alert emails.** Claude onboards `cicalendar.uk` under Email Sending. Each maintainer verifies their own address. John adds `ALERTS_TO` to `cicalendaruk-staging`.
-   - Onboarding adds a DMARC record that makes others reject emails from `@cicalendar.uk` unless Cloudflare sent them. The domain has no email today, so nothing should be affected.
-   - _Undo:_ remove the domain from Email Sending, and delete any `_dmarc` and `cf-bounce` DNS records it leaves.
-2. **Try everything on staging.** John adds a long random `ADMIN_TOKEN` to `cicalendaruk-staging`. Then someone who knows it, and has the `ICS_URL_*` values, runs these. John deletes `ADMIN_TOKEN` afterwards.
-   - `scripts/send-test-alert.ts`. Check that the email arrives.
-   - `scripts/import-past-events.ts`. This gets past events from the merged London & UK calendar, which has the only known copy of nearly 700. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on 26 December 2026 found 688 to import, and 3 that it couldn't match. It leaves out [unfinished copies](#regions-feeds-and-filters), which the Apps Script never removed.
+1. **Set up alert emails.** Claude onboards `alerts.cicalendar.uk` under Email Sending, **not `cicalendar.uk`**. Each maintainer verifies their own address. John adds `ALERTS_TO` to `cicalendaruk-staging`.
+   - Check that the new DNS records are all under `alerts.cicalendar.uk`, including `_dmarc`.
+   - _Undo:_ remove the subdomain from Email Sending, and delete any DNS records it leaves under `alerts.cicalendar.uk`.
+2. **Try everything on staging.** Someone adds a long random `ADMIN_TOKEN` to `cicalendaruk-staging`, runs these, then deletes it. The first is still to do.
+   - `scripts/send-test-alert.ts`, after step 1. Check that the email arrives.
+   - `scripts/import-past-events.ts`. This gets past events from the merged London & UK calendar, which has the only known copy of nearly 700. It uses the Bookwhen link in each to find the right feed and original ID. It leaves out [unfinished copies](#regions-feeds-and-filters), which the Apps Script never removed. **Done on 27 December 2026:** it added 688 events, which all reached the history. London & UK now has 1,030 entries, none with the same ID as another. Everything in the live subscription that staging leaves out is an unfinished copy, a stale duplicate, a test event, or no longer in the organiser's calendar.
+   - It needs the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses and merged subscription instead.
    - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.
 3. **Back up the history.** The private repo exists. John does the remaining steps in [its README](../backup-repo/README.md#setting-it-up): adding the secrets, changing the schedule so that John gets its emails, and running the workflow. _Undo:_ delete the repo.
 4. **Check staging.** Claude looks for `exceededCpu` in its logs, which means that Cloudflare stopped something for using too much CPU time, and compares every subscription and `/feeds` address with the live site. Someone with an iPhone subscribes to staging, to check that it works. John reviews the decisions marked "not yet reviewed".
@@ -341,7 +342,7 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Switch over
 
-9. **Send some traffic to the Worker.** Claude adds routes to `cicalendaruk-production`, one at a time. A route should take over from Pages for the addresses it matches **(unverified)**, so the first is one that the old site doesn't use. _Undo:_ delete the route.
+9. **Send some traffic to the Worker.** Claude adds routes to `cicalendaruk-production`, one at a time. Cloudflare's [migration guide](https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/#migrate-a-live-custom-domain) recommends testing this way. The first is for addresses that the old site doesn't use, in case of surprises. _Undo:_ delete the route.
    - `cicalendar.uk/events/*`. Check that `/events/bristol.json` works, and that the rest of the site is still the old one.
    - `cicalendar.uk/feeds/*`. Check all 9 addresses, and that they're compressed. Leave it for a day, then look for errors and `exceededCpu` in the logs.
 10. **Send all traffic to the Worker,** once John says so. Claude adds `cicalendar.uk/*` and `www.cicalendar.uk/*`.
@@ -357,8 +358,10 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 13. **For the first week,** Claude looks for `exceededCpu` and errors in the logs, and compares the number of requests with the [free plan's limits](#free-plan-limits).
 14. **After two weeks, retire the old site,** once John says so. From here, going back means setting it up again.
-    - Claude: for `www.cicalendar.uk` and then `cicalendar.uk`, remove the domain from the Pages project, delete its `CNAME` record, and add it to the Worker as a custom domain straight away, as it won't work in between. Then delete the routes, add both domains to `wrangler.jsonc`, and delete the Pages project and the `old-site` branch. Keep the Compression Rule.
-    - _Undo,_ until the Pages project is deleted: remove the custom domains, and add them to the Pages project.
+    - Claude: note the `CNAME` records of `www.cicalendar.uk` and `cicalendar.uk`. Then, for `www` first, add `{ "pattern": "www.cicalendar.uk", "custom_domain": true }` to production's `routes` in `wrangler.jsonc`, and push it to `main`. In Workers Builds, Wrangler replaces the existing DNS record without asking, so there should be little or no gap **(unverified)**. Deleting the `CNAME` first, as the dashboard needs, would take the site down until the custom domain is added.
+    - Claude: check `www`, then do the same for `cicalendar.uk`. Keep step 10's routes until both work, as they send visitors to the Worker whichever DNS record is there.
+    - Claude: remove both domains from the Pages project, and check that the DNS records are still the Worker's. Then delete the routes and check the site again. Finally, delete the Pages project and the `old-site` branch. Keep the Compression Rule.
+    - _Undo,_ until the Pages project is deleted: take the custom domains out of `wrangler.jsonc` and remove them from the Worker in Cloudflare. Then add them to the Pages project, and restore the `CNAME` records if that doesn't.
     - John: turn off the Apps Script. **Never delete its Google calendars,** as people may still subscribe to them. _Undo:_ turn it back on.
 15. **Tidy the documents,** so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.
 
