@@ -1,0 +1,315 @@
+// What happens when organisers copy, move and correct events in Bookwhen.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { batchHistory } from "../scripts/batch-history.ts";
+import { parseId } from "../src/worker/bookwhen.ts";
+import { bookwhenEvent, type FakeEvent } from "./fake-feeds.ts";
+import { useSite } from "./helpers.ts";
+import { DAY, MINUTE } from "./site.ts";
+
+const FEED = "brighton-movingstillness";
+const site = useSite();
+
+const make = (id: string, title: string, day: string, time?: string) =>
+  bookwhenEvent("x", id, title, day, time);
+const stays = make("stays", "Stays", "20271201");
+
+/** Sets the time in the UK, during winter. */
+const goTo = (time: string) => site.setClock(Date.parse(`${time}Z`));
+
+/** Refreshes the feed, which also always has one other event. */
+async function show(...events: FakeEvent[]): Promise<string[]> {
+  site.feeds.events.set(FEED, [...events, stays]);
+  return visible(await site.shown("brighton", "LHR"));
+}
+
+const visible = (shown: string[]) =>
+  shown
+    .filter((event) => !event.endsWith("Stays"))
+    .map((event) => event.replace(/:00 /, " "));
+
+const post = (path: string, body: unknown) =>
+  site.fetch(path, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token" },
+    body: JSON.stringify(body),
+  });
+
+/** Checks that an empty site gets the same events from this one's history. */
+async function checkRestoring(): Promise<void> {
+  await site.finishWork();
+  const before = await site.shown("brighton");
+  const file = async () => (await site.subscribe("brighton=all")).text();
+  const fileBefore = await file();
+  const history = await site.history();
+  const { now } = site;
+  const events = site.feeds.events.get(FEED)!;
+  for (const order of ["restore first", "fetch first"]) {
+    await site.reset();
+    await site.setClock(now + MINUTE);
+    site.feeds.events.set(FEED, events);
+    if (order === "fetch first") await site.events("brighton", "LHR");
+    for (const batch of batchHistory(history)) {
+      assert.equal((await post("/admin/restore", batch)).status, 200);
+    }
+    if (order === "restore first") await site.events("brighton", "LHR");
+    await site.finishWork();
+    assert.deepEqual(await site.shown("brighton"), before, order);
+    assert.equal(await file(), fileBefore, order);
+  }
+}
+
+const jam = make("s1", "Jam", "20261020");
+
+test("IDs give the series and the UK start", () => {
+  assert.deepEqual(parseId("bwnp-a1-ev-s2-20260701190000"), {
+    series: "bwnp-a1-ev-s2",
+    start: Date.parse("2026-07-01T18:00:00Z"),
+  });
+  assert.equal(parseId("abc@google.com"), undefined);
+  assert.equal(parseId("bwnp-a1-ev-s2"), undefined);
+});
+
+test("a copy of an old event is hidden until it's moved", async () => {
+  await show(jam);
+  await site.advance(DAY);
+  const copy = make("s2", "Silent jam", "20261020");
+  assert.deepEqual(await show(jam, copy), ["2026-10-20T19:00 Jam"]);
+  assert.doesNotMatch(
+    await (await site.subscribe("brighton=all")).text(),
+    /Silent/,
+  );
+  await site.advance(MINUTE);
+  const adjusted = make("s2", "Silent jam", "20261020", "18:30");
+  assert.deepEqual(await show(jam, adjusted), ["2026-10-20T19:00 Jam"]);
+  await checkRestoring();
+
+  await site.advance(MINUTE);
+  const moved = make("s2", "Silent jam", "20270120", "18:30");
+  const expected = ["2026-10-20T19:00 Jam", "2027-01-20T18:30 Silent jam"];
+  assert.deepEqual(await show(jam, moved), expected);
+  // The moved one isn't late, so it's kept once it expires.
+  await goTo("2027-04-01T12:00:00");
+  assert.deepEqual(await show(), expected);
+  await checkRestoring();
+});
+
+test("a copy that nobody edits never appears", async () => {
+  await show(jam);
+  await site.advance(DAY);
+  const copy = make("s2", "Silent jam", "20261020", "21:00");
+  const expected = ["2026-10-20T19:00 Jam"];
+  assert.deepEqual(await show(jam, copy), expected);
+  await site.advance(DAY);
+  assert.deepEqual(await show(copy), expected);
+  await checkRestoring();
+  await site.advance(DAY);
+  assert.deepEqual(await show(), expected);
+  await site.finishWork();
+  const changes = (await site.history())
+    .filter(({ uid }) => uid === copy.uid)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map(({ change }) => change);
+  assert.equal(changes[0], "added late");
+  assert.equal(changes.at(-1), "removed");
+});
+
+test("a copy that vanishes along with its original isn't kept", async () => {
+  await show(jam);
+  await site.advance(DAY);
+  await show(jam, make("s2", "Silent jam", "20261020"));
+  await site.advance(DAY);
+  assert.deepEqual(await show(), ["2026-10-20T19:00 Jam"]);
+  await checkRestoring();
+});
+
+for (const [when, now] of [
+  ["during it", "2027-01-10T19:20:00"],
+  ["40 days after it", "2027-02-19T12:00:00"],
+]) {
+  test(`correcting an event's start ${when} doesn't lose it`, async () => {
+    const wrong = make("s1", "Class", "20270110");
+    const corrected = make("s1", "Class", "20270110", "19:15");
+    const other = make("s2", "Other", "20270110");
+    await show(wrong, other);
+    await goTo(now);
+    await show(wrong, other);
+    await site.advance(MINUTE);
+    const expected = ["2027-01-10T19:00 Other", "2027-01-10T19:15 Class"];
+    assert.deepEqual(await show(corrected, other), expected);
+    await goTo("2027-05-01T12:00:00");
+    assert.deepEqual(await show(), expected);
+    await checkRestoring();
+  });
+}
+
+test("changing an event's details partway through doesn't lose it", async () => {
+  const festival = (title: string) => ({
+    ...make("s1", title, "20270108"),
+    lines: [
+      "DTSTART;TZID=Europe/London:20270108T190000",
+      "DTEND;TZID=Europe/London:20270110T170000",
+      `SUMMARY:${title}`,
+    ],
+  });
+  const other = make("s2", "Other", "20270108");
+  await show(festival("Festival"), other);
+  await goTo("2027-01-09T12:00:00");
+  const expected = [
+    "2027-01-08T19:00 Festival, day 2",
+    "2027-01-08T19:00 Other",
+  ];
+  const edited = festival("Festival\\, day 2");
+  assert.deepEqual((await show(edited, other)).sort(), expected);
+  await goTo("2027-05-01T12:00:00");
+  assert.deepEqual((await show()).sort(), expected);
+});
+
+test("a series keeps old dates that expire as others are added", async () => {
+  const dates = ["20261020", "20270119", "20270420"].map((day) =>
+    make("s1", "Term", day),
+  );
+  await show(dates[0], dates[1]);
+  await site.advance(DAY);
+  assert.deepEqual(await show(dates[1], dates[2]), [
+    "2026-10-20T19:00 Term",
+    "2027-01-19T19:00 Term",
+    "2027-04-20T19:00 Term",
+  ]);
+  await checkRestoring();
+});
+
+test("a copy appears if the original is deleted", async () => {
+  // Recent enough that it can't have expired.
+  const original = make("s1", "Jam", "20261210");
+  const copy = make("s2", "Silent jam", "20261210");
+  await show(original);
+  await site.advance(DAY);
+  assert.deepEqual(await show(original, copy), ["2026-12-10T19:00 Jam"]);
+  await site.advance(DAY);
+  const expected = ["2026-12-10T19:00 Silent jam"];
+  assert.deepEqual(await show(copy), expected);
+  await checkRestoring();
+  await site.advance(60 * DAY);
+  assert.deepEqual(await show(), expected);
+});
+
+test("a late event that's moved leaves nothing behind", async () => {
+  await show();
+  await site.advance(DAY);
+  await show(make("s1", "Jam", "20261020"));
+  await site.advance(DAY);
+  // It isn't late any more, so an event at the same time doesn't hide it.
+  const expected = ["2027-01-20T19:00 Class", "2027-01-20T19:00 Jam"];
+  const moved = make("s1", "Jam", "20270120");
+  const other = make("s2", "Class", "20270120");
+  assert.deepEqual(await show(moved, other), expected);
+  await checkRestoring();
+  await goTo("2027-04-01T12:00:00");
+  assert.deepEqual(await show(), expected);
+});
+
+test("only events that people can see count as originals", async () => {
+  await show(make("s1", "Copy of: Jam", "20261020"));
+  await site.advance(DAY);
+  assert.deepEqual(
+    await show(
+      make("s1", "Copy of: Jam", "20261020"),
+      make("s2", "Silent jam", "20261020"),
+    ),
+    ["2026-10-20T19:00 Silent jam"],
+  );
+});
+
+test("an original's old version doesn't count, once it's corrected", async () => {
+  await show(jam);
+  await site.advance(DAY);
+  await show(jam, make("s2", "Late", "20261020"));
+  await site.advance(DAY);
+  assert.deepEqual(await show(make("s1", "Jam", "20261020", "12:00")), [
+    "2026-10-20T12:00 Jam",
+    "2026-10-20T19:00 Late",
+  ]);
+  await checkRestoring();
+});
+
+test("late events are kept if nothing is like them", async () => {
+  await show(jam);
+  await site.advance(DAY);
+  // The same day, but over 3 hours earlier.
+  const late = make("s2", "Late", "20261020", "15:59");
+  const unfinished = make("s3", "Copy of: Late", "20261021");
+  const renamed = make("s4", "Renamed", "20261021");
+  const expected = [
+    "2026-10-20T15:59 Late",
+    "2026-10-20T19:00 Jam",
+    "2026-10-21T19:00 Renamed",
+  ];
+  assert.deepEqual(await show(jam, late, unfinished, renamed), expected);
+  await site.advance(DAY);
+  assert.deepEqual(await show(), expected);
+  await checkRestoring();
+});
+
+test("an outage doesn't make events late", async () => {
+  await show(make("s1", "Class", "20270110"));
+  site.feeds.fault = "error";
+  await goTo("2027-01-09T12:00:00");
+  await site.events("brighton", "LHR");
+  site.feeds.fault = undefined;
+  await goTo("2027-01-10T21:00:00");
+  // It was added before it started, for all we know.
+  assert.deepEqual(
+    await show(make("s1", "Class", "20270110"), make("s2", "Jam", "20270110")),
+    ["2027-01-10T19:00 Class", "2027-01-10T19:00 Jam"],
+  );
+});
+
+test("an imported original hides a late copy", async () => {
+  await show();
+  await site.advance(DAY);
+  const copy = make("s2", "Silent jam", "20261020");
+  assert.deepEqual(await show(copy), ["2026-10-20T19:00 Silent jam"]);
+  const { uid, lines } = jam;
+  const ics = ["BEGIN:VEVENT", `UID:${uid}`, ...lines, "END:VEVENT", ""];
+  await post("/admin/import", [{ feed: FEED, uid, ics: ics.join("\r\n") }]);
+  await site.finishWork();
+  assert.deepEqual(visible(await site.shown("brighton")), [
+    "2026-10-20T19:00 Jam",
+  ]);
+  await checkRestoring();
+});
+
+test("moving many copies at once doesn't send an alert", async () => {
+  const series = (id: string, year: string) =>
+    Array.from({ length: 25 }, (_, i) =>
+      make(id, id, `${year}10${String(i + 1).padStart(2, "0")}`),
+    );
+  await show(...series("s1", "2026"));
+  await site.advance(DAY);
+  assert.equal(
+    (await show(...series("s1", "2026"), ...series("s2", "2026"))).length,
+    25,
+  );
+  await site.advance(DAY);
+  await show(...series("s1", "2026"), ...series("s2", "2027"));
+  await site.finishWork();
+  assert.deepEqual(await (await site.store()).emails(), []);
+});
+
+test("being stopped partway doesn't keep an event's old version", async () => {
+  const series = (time: string) =>
+    Array.from({ length: 25 }, (_, i) =>
+      make("s1", "Term", `202610${String(i + 1).padStart(2, "0")}`, time),
+    );
+  await show(...series("19:00"));
+  await site.advance(DAY);
+  await site.stopAfter(1);
+  const corrected = [...series("19:15"), stays];
+  site.feeds.events.set(FEED, corrected);
+  await site.events("brighton", "LHR").catch(() => {});
+  await site.stopAfter(0);
+  await site.advance(15 * MINUTE);
+  assert.equal((await show(...series("19:15"))).length, 25);
+});

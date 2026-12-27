@@ -354,10 +354,14 @@ Loading it month by month would add complexity for little gain. The design sessi
 
 Emails come from `alerts.cicalendar.uk`, so that the rules for alerts don't cover the main domain. We might use that for a mailing list later.
 
-## 56. Don't keep copies of old events that organisers have since moved
+## 56. Hide copies of old events until organisers move them
 
-27 December 2026 · John found the problem; Claude proposed the rules · not yet reviewed
+27 December 2026 · John and the design session · John called these rules "reasonable at first glance", so not yet fully reviewed
 
-Bookwhen events can be duplicated long after they happened, and those copies looked like events that had expired. So a Bookwhen event only expires if we first saw it before it started. We'd rather lose a rare event that was added late than show copies for ever.
+Bookwhen events can be duplicated long after they happened, and those copies looked like events that had expired. The [spec](spec.md#copied-and-moved-events) has the rules for recognising them.
+
+Claude's first version removed any event that was added after it started once Bookwhen dropped it. That would have lost genuine ones: correcting an event's start after it began changes its ID, so the corrected version looks new. Now a late event is only hidden if there's another that it could be a copy of.
+
+Claude chose to record `added late` in the history, because whether an event was late depends on when we last fetched its feed, which the history doesn't otherwise say. This replaces the times that the first version stored.
 
 The importer leaves out similar copies that the Apps Script had saved. The history is append-only, so any that were already imported are recorded as removed.

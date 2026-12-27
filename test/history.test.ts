@@ -292,38 +292,6 @@ test("a wiped site can be restored from its history", async () => {
   }
 });
 
-test("restoring keeps when each event was first seen", async () => {
-  const feed = "brighton-movingstillness";
-  const original = bookwhenEvent("x", "s1", "Jam", "20261201");
-  const copy = bookwhenEvent("x", "s2", "Silent jam", "20261201");
-  const stays = bookwhenEvent("x", "s3", "Stays", "20270301");
-  site.feeds.events.set(feed, [original, stays]);
-  await site.events("brighton", "LHR");
-  await site.advance(DAY);
-  site.feeds.events.set(feed, [original, copy, stays]);
-  await site.events("brighton", "LHR");
-  await site.finishWork();
-  const history = await site.history();
-  const { now } = site;
-
-  for (const order of ["restore first", "fetch first"]) {
-    await site.reset();
-    await site.setClock(now + DAY);
-    site.feeds.events.set(feed, [original, copy, stays]);
-    if (order === "fetch first") await site.events("brighton", "LHR");
-    for (const batch of batchHistory(history))
-      await post("/admin/restore", batch);
-    if (order === "restore first") await site.events("brighton", "LHR");
-    site.feeds.events.set(feed, [stays]);
-    await site.advance(35 * DAY);
-    assert.deepEqual(
-      await site.shown("brighton", "LHR"),
-      ["2026-12-01T19:00:00 Jam", "2027-03-01T19:00:00 Stays"],
-      order,
-    );
-  }
-});
-
 test("events imported by mistake can be removed, but not others", async () => {
   const feed = "brighton-movingstillness";
   const expires = bookwhenEvent("x", "s1", "Expires", "20261201");

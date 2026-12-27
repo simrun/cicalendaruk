@@ -187,19 +187,21 @@ export function event(
   };
 }
 
-/** An event as Bookwhen writes them, on a given day. */
+/** An event as Bookwhen writes them, for 2 hours on a given day. */
 export function bookwhenEvent(
   account: string,
   id: string,
   title: string,
   day: string,
+  time = "19:00",
 ): FakeEvent {
-  const page = `ev-${id}-${day}190000`;
+  const [hour, minute] = time.split(":");
+  const page = `ev-${id}-${day}${hour}${minute}00`;
   return event(
     `bwnp-${account}-${page}`,
     title,
-    `${day}T190000`,
-    `${day}T210000`,
+    `${day}T${hour}${minute}00`,
+    `${day}T${String(Number(hour) + 2).padStart(2, "0")}${minute}00`,
     "DESCRIPTION:A class\\, then a jam.\\nAll welcome",
     `URL;VALUE=URI:https://bookwhen.com/${account}/e/${page}`,
   );

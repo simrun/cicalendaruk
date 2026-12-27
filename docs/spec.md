@@ -11,7 +11,7 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 As of 27 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
 - **Alert emails** are ready, but the subdomain and addresses aren't set up in Cloudflare.
-- **Past events** have been imported into staging, but that included 107 [leftover copies](#when-events-disappear) and missed 11 events from May 2024. Running the importer again fixes both. Production will get them from there.
+- **Past events** have been imported into staging, but that included 107 [leftover copies](#copied-and-moved-events) and missed 11 events from May 2024. Running the importer again fixes both. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** have a private repo, with one backup of staging made by hand. Its weekly workflow can't run until John adds its API token.
 - **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
@@ -151,7 +151,7 @@ For serving the site. It can be rebuilt from the history below, using `scripts/r
 
 A private, append-only record of every change to every feed. Once Bookwhen drops an event, our copy may be the only one, so it needs protecting from bugs in the serving code.
 
-- **Each row** is one event added, changed, removed, expired or imported: when, which feed, its `UID`, and its full ICS text if that changed. This is enough to reconstruct any feed at any time.
+- **Each row** is one event added, changed, removed, expired or imported: when, whether it was added [late](#copied-and-moved-events), which feed, its `UID`, and its full ICS text if that changed. This is enough to reconstruct any feed at any time.
 - **The Durable Object creates the table and triggers itself,** so there are no separate database migrations to run.
 - **Restoring:** `scripts/restore-history.ts` rebuilds a site's events from a history, including expired and imported ones but not removed ones. The history can be another site's, and is copied too. So a history isn't always in order: sort it by time. Events that the site already has are kept, as they're probably newer. It also checks the site's own history, so that it doesn't bring back events that organisers have since removed. Tests check that a wiped site gives identical pages and subscriptions afterwards.
 - **Append-only:** database triggers reject updates and deletes, so a bug can't rewrite history. An administrator could still remove the triggers on purpose.
@@ -174,7 +174,7 @@ D1 can only be restored to points in the last 7 days on the free plan, and can't
 | What happened                                           | What we do                                                                                                                                       |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | A Bookwhen event vanishes over 30 days after it started | It expired. Keep showing it                                                                                                                      |
-| The same, but it was only added after it started        | It's probably a copy that the organiser has now moved. Hide it                                                                                   |
+| It vanishes because the organiser moved it              | See [below](#copied-and-moved-events)                                                                                                            |
 | A Bookwhen event vanishes sooner                        | The organiser removed it. Hide it                                                                                                                |
 | A Google event vanishes, whatever its age               | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
 | A feed becomes completely empty                         | Probably a problem with the feed. Keep showing its events                                                                                        |
@@ -183,17 +183,36 @@ Hidden events stay in the history.
 
 **Why 30 days?** We can only guess why a Bookwhen event vanished. Bookwhen currently drops events after 3 calendar months, but it doesn't document that, and could change it. Organisers rarely delete an event a month after it happened, and showing one by mistake does less harm than losing history. We count from when the event's last date started, because we don't know whether Bookwhen counts from the start or the end **(unverified)**, and some last over two weeks.
 
-**Why check when it was added?** When an organiser duplicates an event on Bookwhen, the copy keeps the old date until they change it, and moving it probably changes its ID **(unverified)**. They often duplicate events from months ago, which would otherwise look as if they had expired, and be kept for ever. The Apps Script did that: some Mondays in early 2025 had 13 copies of the same jam.
-
-- We compare when we first saw an event with when its last date started. That time starts again if the event is removed and comes back.
-- We can't know when the events in a feed's first copy were added, so they can always expire. So can imported ones.
-- Restoring a history keeps these times, so production will know when staging first saw each event.
-- **The cost:** a genuine event that's only added after it happened disappears when Bookwhen drops it. It's still in the history.
-- **The importer uses a similar rule.** It leaves out an event if the Apps Script first saved it after it started, and had already saved another from the same feed within 3 hours of it. That matched 107 events, and all of them looked like copies. The importer also removes any of these that it added before it had this rule, but never touches events that came from a feed.
-
 The last rule doesn't count events that expired. If every event vanishes but others replace them, we trust the feed. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 
 If only some events vanish, we trust the feed, however many it is. The history makes it possible to restore them.
+
+### Copied and moved events
+
+These rules only apply to Bookwhen, and are in `src/worker/bookwhen.ts`.
+
+When an organiser duplicates an event, the copy keeps the old start until they change it. They often copy events from months ago, which mustn't be kept as if they had really happened. The Apps Script did that: some Mondays in early 2025 had 13 copies of the same jam.
+
+An event's ID ends with its start, so changing the start looks like one event vanishing and another being added. The rest of the ID stays the same, but every date in a series shares it. All 1,098 events that we checked, from the feeds and staging's history, had IDs like this.
+
+- **An event is late if it was added after it started.** That means that an earlier copy of the feed, from after the start, didn't have it. So events in a feed's first copy are never late, an outage doesn't make any late, and nor are imported ones.
+- **An event moved if** it vanishes, and the same refresh adds one with the same ID but another start. The new version is only late if the old one was and the new start has passed. Otherwise a corrected event could look like a copy.
+
+Then:
+
+1. **When an event moves,** remove the old version if it was late, or if the new start is within a day of the old one, which is a correction. Otherwise, treat it like any other that vanished. An old date of a series can expire just as others are added, and that mustn't look like a move.
+2. **Hide a late event while there's an original:** one in the same feed that isn't late, that visitors can see, and that starts within 3 hours of it. That includes expired and imported events. If a hidden copy vanishes, it was removed, even if it's old enough to have expired. If the original is removed instead, the copy appears.
+3. **Always hide** [unfinished copies](#regions-feeds-and-filters), which are still called "Copy of".
+
+A late event with no original is treated like any other, so events that are added late or corrected aren't lost. The history records which ones were late, so restoring it gives the same result.
+
+**What this gets wrong:**
+
+- A genuine late event is hidden if the same feed has another within 3 hours of it.
+- If an event is removed and comes back after it started, it counts as late.
+- If a genuine event that started over 30 days ago is moved by more than a day, we show both versions.
+
+**The importer uses a similar rule.** It leaves out an event if the Apps Script first saved it after it started, and had already saved another from the same feed within 3 hours of it. That matched 107 events, and all of them looked like copies. The importer also removes any of these that it added before it had this rule, but never touches events that came from a feed.
 
 ## Alerts
 
@@ -281,6 +300,7 @@ Everything a user does should have an automated test. Tests use saved sample fee
 - An organiser adding, editing and deleting events, including one date of a series
 - Google blocking one location, then all of them, then recovering
 - Bookwhen expiry, deletions, and some or all of a feed's events vanishing
+- Bookwhen events being copied, moved, corrected and added late
 - Incremental updates giving the same result as a full rebuild
 - Work being interrupted partway and resumed
 - History recording every change, including while D1 is down
@@ -320,7 +340,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - _Undo:_ remove the subdomain from Email Sending, and delete any DNS records it leaves under `alerts.cicalendar.uk`.
 2. **Try everything on staging.** Someone adds a long random `ADMIN_TOKEN` to `cicalendaruk-staging`, runs these, then deletes it. The first is still to do.
    - `scripts/send-test-alert.ts`, after step 1. Check that the email arrives.
-   - `scripts/import-past-events.ts`. This gets past events from the merged London calendar, which has the only known copy of nearly 600. It uses the Bookwhen link in each to find the right feed and original ID. It leaves out [unfinished copies](#regions-feeds-and-filters), and other [leftover copies](#when-events-disappear), which the Apps Script never removed.
+   - `scripts/import-past-events.ts`. This gets past events from the merged London calendar, which has the only known copy of nearly 600. It uses the Bookwhen link in each to find the right feed and original ID. It leaves out [unfinished copies](#regions-feeds-and-filters), and other [leftover copies](#copied-and-moved-events), which the Apps Script never removed.
    - **It has to be run again.** On 27 December 2026 it added 688 events, which all reached the history. But 107 were leftovers that it couldn't recognise yet, and it read the London & UK calendar, which starts 2 weeks later than the London one. A trial run on copies of the real calendars would now remove those 107 and add 11 events from May 2024, leaving 592.
    - It needs the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses instead. `ICS_URL_LONDON` should be `https://cicalendar.uk/subscribe.ics?london=all`.
    - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.

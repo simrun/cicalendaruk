@@ -28,6 +28,7 @@ const schema = [
 
 /**
  * - `added` includes events that come back after being removed.
+ * - `added late` means that it was added after it started. See bookwhen.ts.
  * - `removed` means that the organiser removed it, or that we imported it by
  *   mistake, so we hide it.
  * - `expired` means that the feed dropped it for being old, so we still show it.
@@ -35,6 +36,7 @@ const schema = [
  */
 export const changes = [
   "added",
+  "added late",
   "changed",
   "removed",
   "expired",

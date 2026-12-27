@@ -96,4 +96,11 @@ export const upgrades: string[] = [
   ALTER TABLE feeds ADD first_loaded_at INTEGER;
   ALTER TABLE events ADD first_seen_at INTEGER;
   `,
+  `
+  ALTER TABLE feeds DROP COLUMN first_loaded_at;
+  ALTER TABLE events DROP COLUMN first_seen_at;
+  ALTER TABLE events DROP COLUMN last_end; -- Never used.
+  -- 1 if it was added to its feed after it started. See bookwhen.ts.
+  ALTER TABLE events ADD late INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

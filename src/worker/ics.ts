@@ -86,9 +86,8 @@ export interface ProcessedEvent {
   occurrences: Occurrence[];
   /** VEVENT text for subscriptions, or empty if it has no dates. */
   ics: string;
-  /** When its last date starts and ends. */
+  /** When its last date starts. */
   lastStart: number;
-  lastEnd: number;
   /** It repeats beyond the horizon, so needs processing again later. */
   continues: boolean;
 }
@@ -121,12 +120,10 @@ export function processEvent(
 
   const occurrences: Occurrence[] = [];
   let lastStart = -Infinity;
-  let lastEnd = -Infinity;
   const add = (version: Version, wall: number) => {
     const start = inLondon(wall, version);
     const end = inLondon(wall + version.duration, version);
     lastStart = Math.max(lastStart, fromWall(start, LONDON));
-    lastEnd = Math.max(lastEnd, fromWall(end, LONDON));
     occurrences.push({
       title: version.title,
       start: wallToString(start, version.isDate),
@@ -184,7 +181,6 @@ export function processEvent(
         )
       : "",
     lastStart: Number.isFinite(lastStart) ? lastStart : firstStart,
-    lastEnd: Number.isFinite(lastEnd) ? lastEnd : firstEnd,
     continues,
   };
 }

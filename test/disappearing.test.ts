@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bookwhenEvent, event, type FakeEvent } from "./fake-feeds.ts";
+import { bookwhenEvent, event } from "./fake-feeds.ts";
 import { intensive, jam, many, useSite } from "./helpers.ts";
 import { DAY, MINUTE } from "./site.ts";
 
@@ -70,34 +70,6 @@ test("whether a Bookwhen event expired depends on when it started", async () => 
       .sort(),
     [...expired, stays].map(({ uid }) => uid).sort(),
   );
-});
-
-test("a copy of an old event is removed once the organiser moves it", async () => {
-  // Copies have the original's date until the organiser changes it.
-  const original = bookwhenEvent("x", "s1", "Jam", "20261020");
-  const copy = bookwhenEvent("x", "s2", "Silent jam", "20261020");
-  const moved = bookwhenEvent("x", "s2", "Silent jam", "20270125");
-  const late = bookwhenEvent("x", "s3", "Late", "20261217");
-  const stays = bookwhenEvent("x", "s4", "Stays", "20270301");
-  const show = async (...events: FakeEvent[]) => {
-    site.feeds.events.set("brighton-movingstillness", events);
-    return site.shown("brighton", "LHR");
-  };
-  await show(original, stays);
-  await site.setClock(Date.parse("2026-12-17T12:00:00Z"));
-  await show(original, stays, late);
-  await site.setClock(Date.parse("2026-12-20T12:00:00Z"));
-  assert.equal((await show(original, stays, late, copy)).length, 4);
-
-  // The original expires at the same time, and so does one added in time.
-  await site.advance(31 * DAY);
-  const expected = [
-    "2026-10-20T19:00:00 Jam",
-    "2026-12-17T19:00:00 Late",
-    "2027-01-25T19:00:00 Silent jam",
-    "2027-03-01T19:00:00 Stays",
-  ];
-  assert.deepEqual(await show(moved, stays), expected);
 });
 
 test("a feed whose only event expires is empty, but not broken", async () => {
