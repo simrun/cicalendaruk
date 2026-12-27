@@ -352,7 +352,7 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Switch over
 
-9. **Move `www.cicalendar.uk`,** as a rehearsal, because few people use it.
+9. **Move `www.cicalendar.uk`,** as a rehearsal. It gets fewer requests than `cicalendar.uk`, but still about 700 of 3,400 on 27 December 2026, including bots. So check it straight away.
    - Claude: note both `CNAME` records. Each should be proxied and point to `cicalendaruk.pages.dev`. Leave both domains in the Pages project, so that it's easy to go back.
    - Claude: in `wrangler.jsonc`, add `"routes": [{ "pattern": "www.cicalendar.uk", "custom_domain": true }]` to production's settings, and push that to `main`. In Workers Builds, Wrangler replaces the existing DNS record without asking, so there should be little or no gap **(unverified)**. Don't use the dashboard for this: it needs the `CNAME` to be deleted first, which takes the site down until the custom domain is added.
    - Check a page and a subscription on `www`, how long it was down for, and that `cicalendar.uk` still has the old site.
