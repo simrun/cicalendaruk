@@ -248,21 +248,52 @@ test("reloading once after an edit is enough", async ({
   expect(refreshes).toBe(2);
 });
 
-test("coming back to an open tab checks for changes", async ({
+test("coming back to an open page checks for changes, once", async ({
   site,
   page,
   context,
 }) => {
+  await context.clock.install({ time: site.now });
+  const refreshes: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("refresh=")) refreshes.push(request.url());
+  });
+  const change = async (title: string) => {
+    site.feeds.events.set("bristol-manual", [
+      event("jam@google.com", title, "20261219", "20261220"),
+    ]);
+    await site.advance(2 * MINUTE);
+    await context.clock.runFor(2 * MINUTE);
+  };
   site.feeds.events.set("bristol-manual", [jam]);
   await open({ site, page }, "/bristol");
   await expect(page.getByText("Friday jam")).toBeVisible();
-  site.feeds.events.set("bristol-manual", [
-    event("new@google.com", "New event", "20261219", "20261220"),
-  ]);
-  await site.advance(2 * MINUTE);
-  await context.clock.setFixedTime(site.now);
-  await page.evaluate(`document.dispatchEvent(new Event("visibilitychange"))`);
-  await expect(page.getByText("New event")).toBeVisible();
+  await expect.poll(() => refreshes.length).toBe(1);
+
+  // A page that's just left open doesn't check.
+  await change("From another window");
+  expect(refreshes.length).toBe(1);
+
+  await page.evaluate(`window.dispatchEvent(new Event("focus"))`);
+  await expect(page.getByText("From another window")).toBeVisible();
+  expect(refreshes.length).toBe(2);
+
+  await change("From another tab");
+  await page.evaluate(`
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    delete document.hidden;
+  `);
+  await context.clock.runFor(MINUTE);
+  expect(refreshes.length).toBe(2);
+
+  await page.evaluate(`
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  `);
+  await expect(page.getByText("From another tab")).toBeVisible();
+  await context.clock.runFor(MINUTE);
+  expect(refreshes.length).toBe(3);
 });
 
 test("links on the subscribe pages are right", async ({ site, page }) => {

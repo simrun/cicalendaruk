@@ -8,12 +8,12 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 
 ## Current state
 
-As of 26 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
+As of 27 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
 - **Alert emails** are ready, but the domain and addresses aren't set up in Cloudflare.
 - **Past events** haven't been imported. The importer is ready: `scripts/import-past-events.ts`.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
-- **Backups** are ready, but the private repo doesn't exist yet.
+- **Backups** have a private repo, with one backup of staging made by hand. Its weekly workflow can't run until John adds its secrets.
 - **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
 - Things marked **(unverified)**.
 
@@ -80,6 +80,7 @@ So copies are normally at most 35 minutes old, or 45 if many feeds are due at on
 - **Pages ask twice:** first for the stored copy, then to refresh it. The second reply waits for the refresh, and leaves out the events if they haven't changed. So the page always knows whether it's up to date, without having to guess how long to wait.
 - **A refresh finishes even if the visitor leaves,** because the Worker passes it to `waitUntil`. Otherwise Cloudflare may cancel it, which wastes that visitor's location and delays anyone else from trying. This worked on staging. The local runtime doesn't cancel work when a visitor disconnects, so the test only imitates that.
 - **Reloading once after an edit is enough.** If a feed was fetched just before a page asked, it's too soon to fetch again, so the copy might not have an edit that was just made. The page then asks once more, as soon as it's allowed. A copy's age counts from when its fetch started, since it might not have later edits.
+- **Coming back to an open page checks again,** whether by returning to its tab or by clicking on its window. An organiser might have Google Calendar and our site side by side, so that ours never stops being visible. Pages that are just left open don't check.
 - **Old events are never sent as if they were new.** Changes take a moment to process after they're saved, so the store records separately when it last got a copy of each feed, and which copy it's sending. A visitor waits for the second to catch up, for up to 10 seconds.
 - **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once every 10 seconds.
 - **If a location fails to fetch a feed,** it isn't asked for that feed again for 15 minutes, and the next request from another location gets a turn straight away. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
@@ -213,7 +214,7 @@ This can't report the site being completely down.
 - **Links** must start with `https:`, so that a feed can't run code on our site. We change `http:` ones to `https:`. They come from the event's URL, location or description.
 - **Times:** send UK local times. Today, visitors abroad see repeating events in UK time but most one-off Google events in their own time zone, because Google writes the two differently.
 - **Keep the look and behaviour,** especially the responsive mobile layout in `fullcalendar.css`.
-- **History:** visitors can page back through everything we have.
+- **History:** visitors can page back through everything we have. It loads all at once: for London on a simulated slow phone, events took 1.02 seconds to appear, or 0.88 with only nearby months.
 
 ## Subscriptions
 
@@ -222,7 +223,7 @@ This can't report the site being completely down.
 - **The code holds the only list of them.** Today that's `src/app/subscribe.ics/route.ts`; the rewrite should replace its logic with one plain list. Comments there must say never to remove an entry, and to check with a maintainer before adding one, because we'd have to support it forever.
 - **Any other parameters return 404,** so we can add options later without changing what existing URLs mean.
 - **`restofuk=multiday` doesn't check length.** Organisers police this themselves, and it has worked: of 13 events, only one arguably didn't belong.
-- **They include every event we know of.** With all history, London & UK is about 1,655 KB, or 208 KB compressed. On the old site it was 1,752 KB, or 360 KB compressed.
+- **They include every event we know of,** with its full description. With all history, London & UK is about 1,655 KB, or 208 KB compressed. On the old site it was 1,752 KB, or 360 KB compressed.
 - **Never return a partial calendar as a success.** Apps would treat missing events as deleted. With no stored copy at all, return a 5xx error.
 - **Output is stable:** the same events give the same file, so apps can skip downloading it if they support `ETag` **(unverified for Apple)**. Events need a `DTSTAMP`, so use the time the event last changed.
 - **Leave out a feed's own time zone definitions,** except for zones other than London, and send a complete one for London.
@@ -312,7 +313,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - `scripts/send-test-alert.ts`. Check that the email arrives.
    - `scripts/import-past-events.ts`. This gets past events from the merged London & UK calendar, which has the only known copy of nearly 700. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on 26 December 2026 found 688 to import, and 3 that it couldn't match. It leaves out [unfinished copies](#regions-feeds-and-filters), which the Apps Script never removed.
    - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.
-3. **Back up the history.** John creates the private repo, by following [its README](../backup-repo/README.md), and runs its workflow. _Undo:_ delete the repo.
+3. **Back up the history.** The private repo exists. John does the remaining steps in [its README](../backup-repo/README.md#setting-it-up): adding the secrets, changing the schedule so that John gets its emails, and running the workflow. _Undo:_ delete the repo.
 4. **Check staging.** Claude looks for `exceededCpu` in its logs, which means that Cloudflare stopped something for using too much CPU time, and compares every subscription and `/feeds` address with the live site. Someone with an iPhone subscribes to staging, to check that it works. John reviews the decisions marked "not yet reviewed".
 
 ### Create production

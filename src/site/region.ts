@@ -223,7 +223,17 @@ try {
 }
 await refresh();
 
-// Check again when someone comes back to a tab they left open.
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void refresh();
-});
+let returnedAt = -Infinity;
+
+/** Checks again when someone comes back to a page they left open. */
+function checkOnReturn(): void {
+  if (document.hidden) return;
+  // Coming back to a tab can cause both of the events below.
+  const now = performance.now();
+  if (now - returnedAt < 1000) return;
+  returnedAt = now;
+  void refresh();
+}
+document.addEventListener("visibilitychange", checkOnReturn);
+// If two windows are side by side, the page never stops being visible.
+window.addEventListener("focus", checkOnReturn);

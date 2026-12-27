@@ -329,3 +329,21 @@ Workers Builds replaces the Worker's name in the settings, so a wrong deploy com
 A route can cover a few addresses at first, and removing it returns visitors to the old site without waiting for DNS. A custom domain can do neither, but it's needed once the Pages project has gone.
 
 The rewrite has to be on `main` before launch, because that's what production deploys. So Pages stops building `main` first. We're turning off its deployments rather than changing its production branch, as Cloudflare doesn't document what that does to the site that's already deployed.
+
+## 52. Refresh when someone comes back to a page
+
+27 December 2026 · John
+
+This includes clicking on its window, not just returning to its tab, because an organiser might have Google Calendar open beside it. Pages that are just left open don't check, so that forgotten tabs don't cause requests.
+
+## 53. Keep full descriptions in subscriptions, whatever the event's age
+
+27 December 2026 · John
+
+We considered replacing the descriptions of events over 13 months old with a link, to save space.
+
+## 54. Load a page's whole history at once
+
+27 December 2026 · John
+
+Loading it month by month would add complexity for little gain. The design session measured London on a simulated slow phone: events took 1.02 seconds to appear with all history, 1.01 without the past events still to be imported, and 0.88 with only nearby months.

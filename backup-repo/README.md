@@ -11,11 +11,12 @@ A weekly copy of the permanent record of every event on [cicalendar.uk](https://
 1. Create a private repository containing this folder's files, including `.github`.
 2. In Cloudflare, create an account API token that only has **D1 > Read**.
 3. In the private repository, under **Settings > Secrets and variables > Actions**, add these secrets: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-4. Run the workflow, and check that it adds `staging/`.
+4. A maintainer edits the `cron` line in `.github/workflows/back-up.yml` **from their own GitHub account**, such as by changing the minute. GitHub emails whoever last changed that line if the workflow fails, so if Claude did, nobody would hear about it.
+5. Run the workflow, and check that it succeeds and that `staging/` is there.
 
 Once the site has launched, the workflow also checks that the public repository's dependency updates still run every day, because GitHub turns off schedules in public repositories that have been quiet for 60 days. If that check fails, the backup itself may still have worked.
 
-GitHub emails whoever last changed the workflow's schedule if it fails, unless they've turned that off under **Settings > Notifications > Actions**.
+If you should be getting those emails but aren't, check your own GitHub settings, under **Notifications > Actions**.
 
 ## Restoring
 
