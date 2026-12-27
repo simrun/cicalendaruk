@@ -20,7 +20,7 @@ Run `npm run check` and `npm test` before pushing.
 
 ## Deployment
 
-The site runs on Cloudflare Workers. Pushing to the `staging` branch deploys to a staging copy, `cicalendaruk-staging`. See [AGENTS.md](AGENTS.md#staging). Production isn't set up yet.
+The site runs on Cloudflare Workers. Pushing to the `staging` branch deploys to a staging copy, `cicalendaruk-staging`. See [AGENTS.md](AGENTS.md#staging). Pushing to `main` will deploy to production, `cicalendaruk-production`, once that's set up by following the [launch checklist](docs/spec.md#launch-checklist).
 
 Most settings are in `wrangler.jsonc`. The rest are described below.
 
@@ -35,7 +35,9 @@ Some configuration lives only in Cloudflare, not in this repo. If you change it 
 
   It only applies to `cicalendar.uk`, so feeds on staging and previews are still uncompressed.
 
-- **Calendar addresses**: these are secrets on the `cicalendaruk-staging` Worker, under Settings > Variables and Secrets. Their names are in `src/config.ts`. Previews have a separate copy, under Previews Base on the same page.
+- **Calendar addresses**: these are secrets on each Worker, under Settings > Variables and Secrets. Their names are in `src/config.ts`. Previews have a separate copy, under Previews Base on `cicalendaruk-staging`'s page.
+
+- **Alert recipients**: each Worker's `ALERTS_TO` secret, separated by commas. See [Alerts](docs/spec.md#alerts).
 
 - **Workers Builds**: the `cicalendaruk-staging` Worker is connected to this repo, under Settings > Build:
 
@@ -44,3 +46,9 @@ Some configuration lives only in Cloudflare, not in this repo. If you change it 
   - **Deploy command**: `npx wrangler deploy`
   - **Preview builds**: on, with the command `npx wrangler preview`
   - **Build cache**: off, as installing everything only takes a few seconds
+
+  `cicalendaruk-production` should be the same, except:
+
+  - **Production branch**: `main`
+  - **Deploy command**: `npx wrangler deploy --env production`
+  - **Preview builds**: off

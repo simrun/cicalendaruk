@@ -14,7 +14,7 @@ As of 26 December 2026, **the live site is still the old one**: a Next.js app on
 - **Past events** haven't been imported. The importer is ready: `scripts/import-past-events.ts`.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** are ready, but the private repo doesn't exist yet.
-- **Production** isn't configured. `wrangler.jsonc` only describes staging.
+- **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
 - Things marked **(unverified)**.
 
 What the rewrite changes for people using the site:
@@ -278,9 +278,10 @@ When adding a test for something important, break the code on purpose to check t
 
 ## Staging and deployment
 
-- **Production** will deploy when `main` is pushed.
+- **Production** is a Worker called `cicalendaruk-production`, which Workers Builds deploys when `main` is pushed.
 - **Staging is a separate Worker,** `cicalendaruk-staging`, with its own Durable Object, D1 database and secrets. Workers Builds deploys the `staging` branch to it. To try some work there, push it to that branch. It's for testing everything together, including timers.
 - **Other branches get a [preview](https://developers.cloudflare.com/workers/previews/)** of that Worker, each with its own address and Durable Object. Timers don't run there, so a feed only refreshes when someone opens a page, a subscription or a `/feeds` address. Previews don't keep a history, so they can't mix their changes with staging's. Their secrets are separate from staging's, under the Worker's Previews settings.
+- **One site's settings can't be deployed to the other.** `wrangler.jsonc` has staging's settings at the top level, and production's under `env`, so forgetting `--env production` never affects the live site from someone's own computer. In Workers Builds it would, as Cloudflare replaces the name in the settings with that of the Worker it's building. So `scripts/check-deployment.ts` runs first, and stops a deployment if they don't match, or if production is deployed from anywhere but `main`.
 - Search engines are asked not to index `workers.dev` addresses.
 
 ### Free plan limits
@@ -294,20 +295,67 @@ When adding a test for something important, break the code on purpose to check t
 | D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it                    |
 | Bandwidth               | no charge             | was about 1 GB a day before compression                     |
 
-## Moving from the current site
+## Launch checklist
 
-**Keep the rewrite off `main` until step 5.** Cloudflare Pages builds the live site from `main`, so merging earlier would break it or block urgent fixes. Pages previews of the rewrite's branch will probably fail once Next.js is removed, which is harmless.
+How to move from the old site to this one. Do these in order, and delete this section afterwards.
 
-1. Build it with tests, using sample feeds.
-2. Deploy to staging, and compare every page and subscription URL with the live site.
-3. Copy staging's history to production, using `scripts/restore-history.ts`. Staging has been archiving since 26 December 2026, so it might have events that have since expired. Then import past events from the merged London & UK calendar, which has the only known copy of nearly 700, using `scripts/import-past-events.ts`. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on the calendars of 26 December 2026 found 688 to import, and 3 that it couldn't match. It leaves out [unfinished copies](#regions-feeds-and-filters), which the Apps Script never removed.
-4. Set up alert emails. **Remind John to add and verify his email address.**
-5. Check staging's logs for `exceededCpu`, which means that Cloudflare stopped something for using too much CPU time. Then send some live traffic to the Worker using a temporary route, then move the domain. Removing the route returns traffic to Pages.
-6. Leave the old site ready to switch back to for a couple of weeks. In the first week, look for `exceededCpu` in the Worker's logs.
-7. Turn off the Apps Script. **Never delete its Google calendars.**
-8. Tidy the documents, so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.
+**Claude** means a Claude session that can change Cloudflare, with John's approval for each change. Anything up to step 9 can be undone without visitors noticing. After that, removing the Worker's routes sends visitors back to the old site within about a minute.
 
-Start archiving as early as possible, even before the new site is live: Brighton's past events are being lost as they expire.
+### Prepare
+
+1. **Set up alert emails.** Claude onboards `cicalendar.uk` under Email Sending. John verifies his address, and any other maintainer verifies theirs. John adds `ALERTS_TO` to `cicalendaruk-staging`.
+   - Onboarding adds a DMARC record that makes others reject emails from `@cicalendar.uk` unless Cloudflare sent them. The domain has no email today, so nothing should be affected.
+   - _Undo:_ remove the domain from Email Sending, and delete any `_dmarc` and `cf-bounce` DNS records it leaves.
+2. **Try everything on staging.** John adds a long random `ADMIN_TOKEN` to `cicalendaruk-staging`. Then someone who knows it, and has the `ICS_URL_*` values, runs these. John deletes `ADMIN_TOKEN` afterwards.
+   - `scripts/send-test-alert.ts`. Check that the email arrives.
+   - `scripts/import-past-events.ts`. This gets past events from the merged London & UK calendar, which has the only known copy of nearly 700. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on 26 December 2026 found 688 to import, and 3 that it couldn't match. It leaves out [unfinished copies](#regions-feeds-and-filters), which the Apps Script never removed.
+   - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.
+3. **Back up the history.** John creates the private repo, by following [its README](../backup-repo/README.md), and runs its workflow. _Undo:_ delete the repo.
+4. **Check staging.** Claude looks for `exceededCpu` in its logs, which means that Cloudflare stopped something for using too much CPU time, and compares every subscription and `/feeds` address with the live site. Someone with an iPhone subscribes to staging, to check that it works. John reviews the decisions marked "not yet reviewed".
+
+### Create production
+
+5. **Create these in Cloudflare.** Nobody can see them yet. _Undo:_ delete them.
+   - Claude: a D1 database called `cicalendaruk-history-production`, in Western Europe like staging's. Put its ID in `wrangler.jsonc`, and push that to the rewrite's branch.
+   - Claude: an empty Worker called `cicalendaruk-production`, with no routes.
+   - John: that Worker's secrets, which are `ALERTS_TO` and every `ICS_URL_*` in `src/config.ts`.
+   - Claude: its connection to this repo, as described in the [README](../README.md#cloudflare-settings). Pushing to `main` before step 7 would make a build fail, which is harmless.
+6. **Stop Cloudflare Pages building `main`.** Otherwise the next step would try to replace the old site.
+   - Claude: create a branch called `old-site` from `main`. In the `cicalendaruk` Pages project, turn off automatic production deployments, and set preview branches to "None". Check that cicalendar.uk still works.
+   - _If the old site needs an urgent fix_ after this, push it to `old-site`, make that the project's production branch, and turn deployments back on.
+   - _Undo:_ turn both settings back on.
+7. **Merge the rewrite into `main`,** once John says so. This deploys the Worker, but only at its `workers.dev` address. First, remove the notes in `README.md` and `AGENTS.md` about the rewrite not being live, and update [Current state](#current-state).
+   - Claude: check that the build passed, that the log has no "Missing secret", and that every page, subscription and `/feeds` address matches staging.
+   - _Undo:_ revert the merge on `main`, then undo step 6.
+8. **Fill in the history.** John adds a new `ADMIN_TOKEN` to `cicalendaruk-production`. Then someone who knows it runs these on its `workers.dev` address. John deletes `ADMIN_TOKEN` afterwards.
+   - `scripts/restore-history.ts`, with staging's database. Staging has been archiving since 26 December 2026, so it might have events that have since expired. It also brings what step 2 imported.
+   - `scripts/import-past-events.ts`, which should find that nearly everything is already there.
+   - `scripts/send-test-alert.ts`. The email should say "[Live site]".
+   - Claude: check that London's page goes back to August 2024, and that `/admin/test-alert` returns 404 once the token has gone.
+   - _Undo:_ delete the Worker and its database, then start again from step 5. Nothing depends on them yet.
+
+### Switch over
+
+9. **Send some traffic to the Worker.** Claude adds routes to `cicalendaruk-production`, one at a time. A route should take over from Pages for the addresses it matches **(unverified)**, so the first is one that the old site doesn't use. _Undo:_ delete the route.
+   - `cicalendar.uk/events/*`. Check that `/events/bristol.json` works, and that the rest of the site is still the old one.
+   - `cicalendar.uk/feeds/*`. Check all 9 addresses, and that they're compressed. Leave it for a day, then look for errors and `exceededCpu` in the logs.
+10. **Send all traffic to the Worker,** once John says so. Claude adds `cicalendar.uk/*` and `www.cicalendar.uk/*`.
+    - Check every page, both subscribe buttons, all 6 subscriptions, and that Google Analytics counts a visit.
+    - _Undo:_ delete all the Worker's routes. Pages still has the old site.
+11. **Move the weekly backup to production.** John changes `SITE` to `production` and `BRANCH` to `main` in the private repo's workflow, runs it, and checks that it adds a `production` folder. _Undo:_ change them back.
+12. **Check dependency updates,** which GitHub only starts once they're on `main`.
+    - John: under **Settings > Secrets and variables > Actions > Variables**, set `MAINTAINERS` to a list like `@one @two`. Under **Settings > Advanced Security**, turn on Dependabot alerts and security updates.
+    - Claude: run the "Merge dependency updates" workflow by hand, and check that it finds nothing to do or merges something suitable. Check that Dependabot opens grouped pull requests within a week, that one merges and deploys by itself, and that a failing one emails the maintainers.
+    - _Undo:_ disable the workflow under **Actions**.
+
+### Tidy up
+
+13. **For the first week,** Claude looks for `exceededCpu` and errors in the logs, and compares the number of requests with the [free plan's limits](#free-plan-limits).
+14. **After two weeks, retire the old site,** once John says so. From here, going back means setting it up again.
+    - Claude: for `www.cicalendar.uk` and then `cicalendar.uk`, remove the domain from the Pages project, delete its `CNAME` record, and add it to the Worker as a custom domain straight away, as it won't work in between. Then delete the routes, add both domains to `wrangler.jsonc`, and delete the Pages project and the `old-site` branch. Keep the Compression Rule.
+    - _Undo,_ until the Pages project is deleted: remove the custom domains, and add them to the Pages project.
+    - John: turn off the Apps Script. **Never delete its Google calendars,** as people may still subscribe to them. _Undo:_ turn it back on.
+15. **Tidy the documents,** so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.
 
 ## Open questions
 

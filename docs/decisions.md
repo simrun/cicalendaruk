@@ -313,3 +313,17 @@ Maintainers' tools are all under `/admin/`, which doesn't exist unless `ADMIN_TO
 27 December 2026 · Claude, for John · not yet reviewed
 
 GitHub's own automatic merging relies on checks that might have used an older `main`, and Cloudflare deploys `main` without waiting for tests. So a daily workflow tests the exact result, one update at a time. The part that runs the new packages can't write to the repo.
+
+## 50. Check the settings before each deployment
+
+27 December 2026 · John asked for this; Claude chose how · not yet reviewed
+
+Workers Builds replaces the Worker's name in the settings, so a wrong deploy command could give production staging's database. A check that runs with every deployment catches that whichever command is used. Staging's settings are the default, so that leaving out an option isn't dangerous.
+
+## 51. Launch using routes, then custom domains
+
+27 December 2026 · Claude, for John · not yet reviewed
+
+A route can cover a few addresses at first, and removing it returns visitors to the old site without waiting for DNS. A custom domain can do neither, but it's needed once the Pages project has gone.
+
+The rewrite has to be on `main` before launch, because that's what production deploys. So Pages stops building `main` first. We're turning off its deployments rather than changing its production branch, as Cloudflare doesn't document what that does to the site that's already deployed.

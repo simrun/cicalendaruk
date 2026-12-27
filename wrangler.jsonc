@@ -1,9 +1,12 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // Staging only, for now. It's separate from the live site, which is a Pages
-  // project, and must never be given a route on cicalendar.uk.
+  // These are staging's settings, so leaving out `--env production` can't affect
+  // production. Production's are under "env" below, and only it may ever have a
+  // route on cicalendar.uk.
   "name": "cicalendaruk-staging",
   "main": "src/worker/index.ts",
+  // Runs before each deployment, and stops it if it's going to the wrong Worker.
+  "build": { "command": "node scripts/check-deployment.ts staging" },
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
   "preview_urls": true,
@@ -45,4 +48,33 @@
   },
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true },
+  // Deployed with `--env production`. Wrangler doesn't share bindings or vars
+  // between environments, so they're repeated here. Anything else is shared.
+  "env": {
+    "production": {
+      "name": "cicalendaruk-production",
+      "build": { "command": "node scripts/check-deployment.ts production" },
+      // Other branches' previews belong to staging.
+      "preview_urls": false,
+      "durable_objects": {
+        "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
+      },
+      "d1_databases": [
+        {
+          "binding": "HISTORY",
+          "database_name": "cicalendaruk-history-production",
+          // Production can't deploy until this is the database's real ID.
+          "database_id": "not-created-yet",
+        },
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": ["alerts@cicalendar.uk"],
+        },
+      ],
+      "vars": { "SITE": "production", "ALERTS_FROM": "alerts@cicalendar.uk" },
+      "version_metadata": { "binding": "VERSION" },
+    },
+  },
 }

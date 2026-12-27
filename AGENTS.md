@@ -68,7 +68,7 @@ git push origin HEAD:staging
 
 `staging` only says what to deploy, so never commit to it directly or branch from it. If the push is rejected, it has a different branch's work. Check that nobody is still testing that, then add `--force-with-lease`.
 
-Pushing any other branch creates a preview, at an address like `<branch>-cicalendaruk-staging.<account>.workers.dev`. **Previews have no timer,** so events only update when someone opens a page or subscription. They also have no history database. In `wrangler.jsonc`, they don't inherit settings, so add new bindings under `previews` too.
+Pushing any other branch creates a preview, at an address like `<branch>-cicalendaruk-staging.<account>.workers.dev`. **Previews have no timer,** so events only update when someone opens a page or subscription. They also have no history database. In `wrangler.jsonc`, they don't inherit settings, so add new bindings under `previews` and `env.production` too.
 
 After deploying, check a page, `/events/bristol.json?refresh=`, and a subscription. All events are processed again, so new events can take a few seconds.
 

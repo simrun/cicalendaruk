@@ -1,8 +1,6 @@
 name: Test
 on:
   push:
-    # The live site there is a different app, until the rewrite replaces it.
-    branches-ignore: [main]
 permissions:
   contents: read
 jobs:

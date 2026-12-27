@@ -8,7 +8,6 @@
   "scripts": {
     "build": "node scripts/build.ts",
     "dev": "node scripts/build.ts && wrangler dev --test-scheduled",
-    "deploy": "wrangler deploy",
     "types": "tsc -p . && tsc -p src/site && tsc -p scripts && tsc -p test",
     "check": "prettier --check . && npm run types",
     "test": "node scripts/build.ts && node --test test/*.test.ts && playwright test"
