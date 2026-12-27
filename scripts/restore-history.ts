@@ -6,8 +6,8 @@
 //   node scripts/restore-history.ts https://site.example <backup>/staging [--restore]
 //
 // To read a database, it needs CLOUDFLARE_ACCOUNT_ID, and a CLOUDFLARE_API_TOKEN
-// that can read D1. To restore, it needs IMPORT_TOKEN, with the same value as the Worker's
-// IMPORT_TOKEN secret. Delete that afterwards.
+// that can read D1. To restore, it needs ADMIN_TOKEN, with the same value as the Worker's
+// ADMIN_TOKEN secret. Delete that afterwards.
 //
 // It's safe to run again. Events that the site already has don't change, except
 // for the time that calendar apps are told they last changed.
@@ -24,7 +24,7 @@ if (!site || !source || (option && option !== "--restore")) {
   process.exit(1);
 }
 
-const { IMPORT_TOKEN } = process.env;
+const { ADMIN_TOKEN } = process.env;
 
 const isBackup = await stat(source).then(
   (stats) => stats.isDirectory(),
@@ -41,9 +41,9 @@ for (const [feed, { current, past }] of summarise(rows)) {
 if (option === "--restore") {
   let restored = 0;
   for (const batch of batchHistory(rows)) {
-    const response = await fetch(new URL("/restore", site), {
+    const response = await fetch(new URL("/admin/restore", site), {
       method: "POST",
-      headers: { Authorization: `Bearer ${IMPORT_TOKEN}` },
+      headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
       body: JSON.stringify(batch),
     });
     if (!response.ok) {

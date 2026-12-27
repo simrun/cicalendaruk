@@ -42,7 +42,7 @@ export class CalendarStore extends RealStore {
     super(ctx, {
       ...env,
       HISTORY: isSet("no history") ? undefined : history,
-      PREVIEW: isSet("preview") ? "true" : undefined,
+      SITE: isSet("preview") ? "preview" : "staging",
     });
   }
 

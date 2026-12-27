@@ -99,7 +99,7 @@ test("backups add new rows, and can restore a wiped site", async () => {
   await site.reset();
   await site.setClock(now);
   for (const batch of batchHistory(await readBackup(folder))) {
-    const response = await site.fetch("/restore", {
+    const response = await site.fetch("/admin/restore", {
       method: "POST",
       headers: { Authorization: "Bearer test-token" },
       body: JSON.stringify(batch),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { describeSite } from "../src/worker/alerts.ts";
 import { batchHistory, summarise } from "../scripts/batch-history.ts";
 import {
   bookwhenEvent,
@@ -86,7 +87,7 @@ test("past events can be imported, but only with the token", async () => {
     ics: `BEGIN:VEVENT\r\nUID:bwnp-x-ev-${id}\r\nDTSTART:20240601T180000Z\r\nDTEND:20240601T200000Z\r\nSUMMARY:Past\r\nEND:VEVENT\r\n`,
   });
   const send = (body: unknown, token = "test-token") =>
-    site.fetch("/import", {
+    site.fetch("/admin/import", {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
@@ -131,7 +132,7 @@ test("past events can be imported, but only with the token", async () => {
 });
 
 test("a feed can be empty when past events are imported", async () => {
-  await site.fetch("/import", {
+  await site.fetch("/admin/import", {
     method: "POST",
     headers: { Authorization: "Bearer test-token" },
     body: JSON.stringify([
@@ -211,7 +212,7 @@ async function makeHistory() {
     uid: "bwnp-x-ev-s0-20240601190000",
     ics: "BEGIN:VEVENT\r\nUID:bwnp-x-ev-s0-20240601190000\r\nDTSTART:20240601T180000Z\r\nSUMMARY:Imported\r\nEND:VEVENT\r\n",
   };
-  await post("/import", [past]);
+  await post("/admin/import", [past]);
   site.feeds.events.set("brighton-movingstillness", [expires, copy, stays]);
   site.feeds.events.set("bristol-manual", [jam, removed, ...weeklySeries()]);
   const visit = async () => {
@@ -270,7 +271,7 @@ test("a wiped site can be restored from its history", async () => {
     await site.setClock(now);
     if (order === "fetch first") await visit();
     for (const batch of batchHistory(history)) {
-      assert.equal((await post("/restore", batch)).status, 200);
+      assert.equal((await post("/admin/restore", batch)).status, 200);
     }
     if (order === "restore first") await visit();
     await site.finishWork();
@@ -282,7 +283,7 @@ test("a wiped site can be restored from its history", async () => {
     // Restoring again changes nothing.
     const count = ids.size;
     for (const batch of batchHistory(history)) {
-      const response = await post("/restore", batch);
+      const response = await post("/admin/restore", batch);
       assert.deepEqual(await response.json(), { restored: 0 });
     }
     await site.finishWork();
@@ -308,7 +309,8 @@ test("a history combined from two sites can be restored", async () => {
   await site.advance(DAY);
   await add(renamed);
   // Staging's older rows are added after production's.
-  for (const batch of batchHistory(staging)) await post("/restore", batch);
+  for (const batch of batchHistory(staging))
+    await post("/admin/restore", batch);
   await site.finishWork();
   assert.deepEqual(await site.shown("bristol"), ["2027-01-01 New name"]);
   const combined = await site.history();
@@ -327,7 +329,7 @@ test("a history combined from two sites can be restored", async () => {
 
   await site.reset();
   // The site also has to sort them, in case they're sent in the wrong order.
-  await post("/restore", combined);
+  await post("/admin/restore", combined);
   assert.deepEqual(await site.query("SELECT uid, json FROM events"), [
     {
       uid: "i@google.com",
@@ -346,7 +348,7 @@ test("restoring doesn't replace newer events", async () => {
   ]);
   await site.advance(DAY);
   await site.events("bristol", "LHR");
-  assert.deepEqual(await (await post("/restore", [row])).json(), {
+  assert.deepEqual(await (await post("/admin/restore", [row])).json(), {
     restored: 0,
   });
   assert.deepEqual(await site.shown("bristol"), ["2027-01-03 Newer"]);
@@ -361,7 +363,7 @@ test("restoring copes with an erased event, and rejects nonsense", async () => {
     change: "added",
     ics: "",
   };
-  assert.deepEqual(await (await post("/restore", [row])).json(), {
+  assert.deepEqual(await (await post("/admin/restore", [row])).json(), {
     restored: 0,
   });
   for (const wrong of [
@@ -370,8 +372,43 @@ test("restoring copes with an erased event, and rejects nonsense", async () => {
     { at: "never" },
     { ics: 1 },
   ]) {
-    assert.equal((await post("/restore", [{ ...row, ...wrong }])).status, 400);
+    assert.equal(
+      (await post("/admin/restore", [{ ...row, ...wrong }])).status,
+      400,
+    );
   }
-  const noToken = await site.fetch("/restore", { method: "POST", body: "[]" });
+  const noToken = await site.fetch("/admin/restore", {
+    method: "POST",
+    body: "[]",
+  });
   assert.equal(noToken.status, 404);
+});
+
+test("alerts say which site they're about", async () => {
+  const live = describeSite("production", "Problem", "Details.");
+  assert.equal(live.subject, "[Live site] Problem");
+  assert.match(live.text, /^Details\.\n\nThis is about the live site/);
+  const staging = describeSite("staging", "Problem", "Details.");
+  assert.equal(staging.subject, "[Staging] Problem");
+  assert.match(staging.text, /visitors to the live site aren't affected/);
+});
+
+test("maintainers can send a test alert", async () => {
+  const store = await site.store();
+  const send = async () => (await post("/admin/test-alert", null)).json();
+  assert.deepEqual(await send(), { sent: true, problem: null });
+  assert.deepEqual(await store.emails(), ["Test alert"]);
+  await store.set("email down", 1);
+  assert.deepEqual(await send(), {
+    sent: false,
+    problem: "Error: Email is down",
+  });
+  await store.set("no email", 1);
+  assert.deepEqual(await send(), {
+    sent: false,
+    problem: "Email isn't set up",
+  });
+  const noToken = await site.fetch("/admin/test-alert", { method: "POST" });
+  assert.equal(noToken.status, 404);
+  assert.equal((await post("/admin/other", null)).status, 404);
 });

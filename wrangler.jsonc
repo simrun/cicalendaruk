@@ -11,13 +11,7 @@
     "directory": "dist",
     "not_found_handling": "404-page",
     // Everything else is a static file, which is free and always available.
-    "run_worker_first": [
-      "/subscribe.ics",
-      "/feeds/*",
-      "/events/*",
-      "/import",
-      "/restore",
-    ],
+    "run_worker_first": ["/subscribe.ics", "/feeds/*", "/events/*", "/admin/*"],
   },
   "durable_objects": {
     "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
@@ -30,11 +24,19 @@
       "database_id": "7a77ebe7-a48a-4956-aad1-b8eeaf2e6ad6",
     },
   ],
+  // Recipients are in the ALERTS_TO secret, as this repo is public.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["alerts@cicalendar.uk"],
+    },
+  ],
+  "vars": { "SITE": "staging", "ALERTS_FROM": "alerts@cicalendar.uk" },
   "version_metadata": { "binding": "VERSION" },
   // Other branches get a preview, which needs its own copy of these settings.
   // Its Durable Object is separate from staging's, and timers don't run.
   "previews": {
-    "vars": { "PREVIEW": "true" },
+    "vars": { "SITE": "preview" },
     "durable_objects": {
       "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
     },

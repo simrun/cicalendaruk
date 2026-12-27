@@ -10,7 +10,7 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 
 As of 26 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
-- **Alert emails** are written and tested, but not connected. They need the domain and addresses set up in Cloudflare.
+- **Alert emails** are ready, but the domain and addresses aren't set up in Cloudflare.
 - **Past events** haven't been imported. The importer is ready: `scripts/import-past-events.ts`.
 - **Dependabot** isn't set up. A GitHub workflow runs the tests on every branch except `main`.
 - **Backups** are ready, but the private repo doesn't exist yet.
@@ -195,7 +195,11 @@ The site emails the maintainers when:
 - changes aren't reaching the history database for an hour
 - an event can't be read
 
-It sends one email per problem, not one per attempt. [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) is free for sending to verified addresses. It needs `cicalendar.uk` onboarded under Email Sending, and each maintainer's address verified. Keep those addresses out of this public repo.
+It sends one email per problem, not one per attempt. Each says whether it's about the live site or staging. Previews don't send any.
+
+[Cloudflare Email Service](https://developers.cloudflare.com/email-service/) is free for sending to verified addresses. Emails come from `alerts@cicalendar.uk`, so the domain needs onboarding under Email Sending, and each maintainer has to verify their address. The addresses go in the Worker's `ALERTS_TO` secret, separated by commas. Keep them out of this public repo. Until that's set, alerts wait.
+
+To check that it works, `scripts/send-test-alert.ts` sends a test and reports any problem.
 
 This can't report the site being completely down.
 

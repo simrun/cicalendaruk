@@ -299,3 +299,11 @@ Changes entry 6. Even with all history, London's subscription should be smaller 
 27 December 2026 · Claude proposed, John agreed
 
 The history is the only copy of many events, and D1's free plan only goes back 7 days. Text files with one row per line give small diffs, and don't depend on Cloudflare. The script is in this repo so that it's tested with everything else, but it never writes here, because this repo is public.
+
+## 48. Tell each Worker which site it is
+
+27 December 2026 · Claude, for John · not yet reviewed
+
+A `SITE` setting of `production`, `staging` or `preview` replaces the one that only previews had. Alerts use it, so nobody mistakes a problem on staging for one on the live site.
+
+Maintainers' tools are all under `/admin/`, which doesn't exist unless `ADMIN_TOKEN` is set. It should only be set while someone is using them.

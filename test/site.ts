@@ -28,7 +28,7 @@ export class Site {
     workers: [
       {
         configPath: path.join(import.meta.dirname, "worker/wrangler.jsonc"),
-        secrets: { ...FakeFeeds.secrets, IMPORT_TOKEN: "test-token" },
+        secrets: { ...FakeFeeds.secrets, ADMIN_TOKEN: "test-token" },
       },
     ],
   });

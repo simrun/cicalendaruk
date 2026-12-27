@@ -36,9 +36,7 @@ export default {
   async fetch(request, env, ctx) {
     const { pathname, searchParams } = new URL(request.url);
 
-    if (pathname === "/import" || pathname === "/restore") {
-      return addEvents(request, pathname, env);
-    }
+    if (pathname.startsWith("/admin/")) return admin(request, pathname, env);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405 });
     }
@@ -242,25 +240,32 @@ async function refreshFeed(
 }
 
 /**
- * Adds events from elsewhere. See scripts/import-past-events.ts and
- * scripts/restore-history.ts.
+ * For maintainers. See scripts/import-past-events.ts, restore-history.ts and
+ * send-test-alert.ts. Without the right token, it looks as if nothing is here.
  */
-async function addEvents(
+async function admin(
   request: Request,
-  pathname: "/import" | "/restore",
+  pathname: string,
   env: Env,
 ): Promise<Response> {
-  const expected = env.IMPORT_TOKEN && `Bearer ${env.IMPORT_TOKEN}`;
+  const expected = env.ADMIN_TOKEN && `Bearer ${env.ADMIN_TOKEN}`;
   const actual = request.headers.get("Authorization") ?? "";
   if (request.method !== "POST" || !expected || !sameText(actual, expected)) {
     return notFound();
   }
+  if (pathname === "/admin/test-alert") {
+    const problem = await getStore(env).sendTestEmail();
+    return Response.json({ sent: problem === null, problem });
+  }
+  if (pathname !== "/admin/import" && pathname !== "/admin/restore") {
+    return notFound();
+  }
   const rows: unknown = await request.json();
   if (Array.isArray(rows)) {
-    if (pathname === "/import" && rows.every(isPastEvent)) {
+    if (pathname === "/admin/import" && rows.every(isPastEvent)) {
       return Response.json({ added: await getStore(env).importPast(rows) });
     }
-    if (pathname === "/restore" && rows.every(isHistoryRow)) {
+    if (pathname === "/admin/restore" && rows.every(isHistoryRow)) {
       return Response.json({ restored: await getStore(env).restore(rows) });
     }
   }

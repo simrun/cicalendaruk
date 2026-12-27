@@ -12,6 +12,7 @@ import {
   type CalendarFile,
 } from "../config.ts";
 import type { RegionEvents } from "../api.ts";
+import { describeSite } from "./alerts.ts";
 import type { Env } from "./env.ts";
 import {
   appendHistory,
@@ -150,12 +151,11 @@ export class CalendarStore extends DurableObject<Env> {
     return Boolean(EMAIL && ALERTS_FROM && ALERTS_TO);
   }
   protected async sendEmail(subject: string, text: string): Promise<void> {
-    const { EMAIL, ALERTS_FROM, ALERTS_TO } = this.env;
+    const { EMAIL, ALERTS_FROM, ALERTS_TO, SITE } = this.env;
     await EMAIL!.send({
       from: { email: ALERTS_FROM!, name: "CI Calendar UK" },
       to: ALERTS_TO!.split(",").map((address) => address.trim()),
-      subject,
-      text,
+      ...describeSite(SITE, subject, text),
     });
   }
 
@@ -540,7 +540,7 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   #addToOutbox({ id, at, feed, uid, change, ics }: HistoryRow): void {
-    if (this.env.PREVIEW) return;
+    if (this.env.SITE === "preview") return;
     this.#sql.exec(
       `INSERT INTO outbox (id, at, feed, uid, change, ics)
         VALUES (?, ?, ?, ?, ?, ?)`,
@@ -1052,6 +1052,20 @@ export class CalendarStore extends DurableObject<Env> {
   /** If the problem comes back after this, it sends another email. */
   #resolve(problem: string): void {
     this.#sql.exec("DELETE FROM alerts WHERE problem = ?", problem);
+  }
+
+  /** Returns what went wrong, or null if it was sent. */
+  async sendTestEmail(): Promise<string | null> {
+    if (!this.canSendEmail()) return "Email isn't set up";
+    try {
+      await this.sendEmail(
+        "Test alert",
+        "If you got this, then alerts work. You don't need to do anything.",
+      );
+      return null;
+    } catch (error) {
+      return String(error);
+    }
   }
 
   /** Returns false if it should try again. */

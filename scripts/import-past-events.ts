@@ -3,8 +3,8 @@
 //
 //   node scripts/import-past-events.ts https://site.example [--import]
 //
-// Needs the ICS_URL_* variables. To import, it also needs IMPORT_TOKEN, with
-// the same value as the Worker's IMPORT_TOKEN secret. Delete that afterwards.
+// Needs the ICS_URL_* variables. To import, it also needs ADMIN_TOKEN, with
+// the same value as the Worker's ADMIN_TOKEN secret. Delete that afterwards.
 // It's safe to run again, since the site skips events it already has.
 import { feedNames, feeds, type FeedName } from "../src/config.ts";
 import { isCompleteCalendar } from "../src/worker/ics.ts";
@@ -46,9 +46,9 @@ if (unmatched.length) {
 if (option === "--import") {
   let added = 0;
   for (let i = 0; i < events.length; i += 10) {
-    const response = await fetch(new URL("/import", site), {
+    const response = await fetch(new URL("/admin/import", site), {
       method: "POST",
-      headers: { Authorization: `Bearer ${process.env.IMPORT_TOKEN}` },
+      headers: { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` },
       body: JSON.stringify(events.slice(i, i + 10)),
     });
     if (!response.ok) {
