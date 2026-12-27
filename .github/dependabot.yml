@@ -1,0 +1,24 @@
+# merge-dependency-updates.yml merges these. See docs/spec.md. GitHub only reads
+# this from the default branch.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Malicious releases are usually caught quickly. This doesn't apply to
+    # security updates, so the workflow waits too.
+    cooldown:
+      default-days: 3
+    # choose-update.ts recognises "site-security" by name.
+    groups:
+      site:
+        dependency-type: production
+      tools:
+        dependency-type: development
+      site-security:
+        applies-to: security-updates
+        dependency-type: production
+      tools-security:
+        applies-to: security-updates
+        dependency-type: development

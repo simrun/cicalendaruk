@@ -307,3 +307,9 @@ The history is the only copy of many events, and D1's free plan only goes back 7
 A `SITE` setting of `production`, `staging` or `preview` replaces the one that only previews had. Alerts use it, so nobody mistakes a problem on staging for one on the live site.
 
 Maintainers' tools are all under `/admin/`, which doesn't exist unless `ADMIN_TOKEN` is set. It should only be set while someone is using them.
+
+## 49. Test each update against the current `main` before merging it
+
+27 December 2026 · Claude, for John · not yet reviewed
+
+GitHub's own automatic merging relies on checks that might have used an older `main`, and Cloudflare deploys `main` without waiting for tests. So a daily workflow tests the exact result, one update at a time. The part that runs the new packages can't write to the repo.

@@ -12,7 +12,7 @@ As of 26 December 2026, **the live site is still the old one**: a Next.js app on
 
 - **Alert emails** are ready, but the domain and addresses aren't set up in Cloudflare.
 - **Past events** haven't been imported. The importer is ready: `scripts/import-past-events.ts`.
-- **Dependabot** isn't set up. A GitHub workflow runs the tests on every branch except `main`.
+- **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** are ready, but the private repo doesn't exist yet.
 - **Production** isn't configured. `wrangler.jsonc` only describes staging.
 - Things marked **(unverified)**.
@@ -253,8 +253,12 @@ A filter is a function that takes an event and returns whether to show it. `src/
 - **For development:** TypeScript, Wrangler, esbuild, Prettier and Playwright. Pages use plain CSS, not Tailwind. Tests use Node's own test runner and Wrangler's test harness. Node only runs builds and tests; Cloudflare maintains what runs in production.
 - **Packages can't run scripts when they're installed,** which is how many malicious ones attack. `.npmrc` turns this off, and nothing needs an exception so far. Packages that visitors or the Worker use are under `dependencies`, and tools are under `devDependencies`.
 - **Dependabot updates merge and deploy by themselves when all tests pass.** The tests are therefore the only safety net, so treat gaps in them as production risks.
-- **Wait 3 days before taking new releases,** since malicious ones are usually caught quickly. Only security fixes for `dependencies` skip this. Dependabot's own delay never applies to security fixes, so a scheduled workflow should merge its pull requests once their newest commit is old enough **(unverified)**. Dependabot only reads its settings from `main`, so this can't be tested before the rewrite is there.
-- **Failed updates should email the maintainers, and need dealing with within 90 days.** Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
+- **How:** every day, a [workflow](../.github/workflows/merge-dependency-updates.yml) chooses one update that's ready. It runs all the tests on what `main` would become, then merges it if nothing has changed since. That matters because Cloudflare deploys whatever is on `main`, even if tests fail there.
+- **Wait 3 days before taking new releases,** since malicious ones are usually caught quickly. Only security fixes for `dependencies` skip this. The workflow goes by the age of the update's newest commit, because Dependabot's own delay never applies to security fixes, and may not cover indirect packages.
+- **Failed updates email the maintainers, and need dealing with within 90 days.** The workflow mentions them in a comment, and tries again every two weeks. Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
+- **Only npm packages are covered.** GitHub doesn't let workflows change workflows, so the actions they use need updating by hand.
+
+None of this has run yet **(unverified)**, as GitHub only uses it from `main`. The [launch checklist](#launch-checklist) says what to check.
 
 ## Tests
 
