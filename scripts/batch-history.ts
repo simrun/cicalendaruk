@@ -1,11 +1,11 @@
-import type { HistoryRow } from "../src/worker/history.ts";
+import { groupByEvent, type HistoryRow } from "../src/worker/history.ts";
 
 /**
  * Splits a history into small requests, without separating rows about the same
  * event, since the site needs them together to work out its state.
  */
 export function batchHistory(rows: HistoryRow[]): HistoryRow[][] {
-  const groups = [...groupByEvent(rows).values()];
+  const groups = groupByEvent(rows);
   const batches: HistoryRow[][] = [];
   for (let i = 0; i < groups.length; i += 10) {
     batches.push(groups.slice(i, i + 10).flat());
@@ -18,7 +18,7 @@ export function summarise(
   rows: HistoryRow[],
 ): Map<string, { current: number; past: number }> {
   const counts = new Map<string, { current: number; past: number }>();
-  for (const group of groupByEvent(rows).values()) {
+  for (const group of groupByEvent(rows)) {
     const { feed, change } = group.at(-1)!;
     const count = counts.get(feed) ?? { current: 0, past: 0 };
     counts.set(feed, count);
@@ -27,8 +27,4 @@ export function summarise(
     else count.current++;
   }
   return counts;
-}
-
-function groupByEvent(rows: HistoryRow[]): Map<string, HistoryRow[]> {
-  return Map.groupBy(rows, ({ feed, uid }) => `${feed} ${uid}`);
 }

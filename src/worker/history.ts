@@ -68,3 +68,28 @@ export async function appendHistory(
     ),
   );
 }
+
+/** Every row about these events, in the order they were written. */
+export async function readHistory(
+  db: D1Database,
+  events: { feed: string; uid: string }[],
+): Promise<HistoryRow[]> {
+  const select = db.prepare(
+    "SELECT * FROM history WHERE feed = ? AND uid = ? ORDER BY rowid",
+  );
+  const results = await db.batch<HistoryRow>(
+    events.map(({ feed, uid }) => select.bind(feed, uid)),
+  );
+  return results.flatMap((result) => result.results);
+}
+
+/**
+ * Groups rows by event, oldest first. Don't rely on the order they were written,
+ * since a history can include older rows that were copied from another site.
+ *
+ * @param rows For rows with the same time, in the order they were written.
+ */
+export function groupByEvent(rows: HistoryRow[]): HistoryRow[][] {
+  const sorted = rows.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return [...Map.groupBy(sorted, ({ feed, uid }) => `${feed} ${uid}`).values()];
+}

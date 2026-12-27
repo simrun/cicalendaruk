@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { batchHistory } from "../scripts/batch-history.ts";
-import { bookwhenEvent, event, weeklySeries } from "./fake-feeds.ts";
+import { batchHistory, summarise } from "../scripts/batch-history.ts";
+import {
+  bookwhenEvent,
+  event,
+  weeklySeries,
+  type FakeEvent,
+} from "./fake-feeds.ts";
 import { intensive, jam, useSite } from "./helpers.ts";
 import { DAY, HOUR, MINUTE, START } from "./site.ts";
 
@@ -284,6 +289,51 @@ test("a wiped site can be restored from its history", async () => {
     assert.equal((await site.history()).length, count);
     assert.deepEqual(await snapshot(), before, order);
   }
+});
+
+test("a history combined from two sites can be restored", async () => {
+  // Staging has an event, which production later sees added, then removed.
+  const add = async (...events: FakeEvent[]) => {
+    site.feeds.events.set("bristol-manual", events);
+    await site.events("bristol", "LHR");
+    await site.finishWork();
+  };
+  const renamed = event("i@google.com", "New name", "20270101", "20270102");
+  await add(jam, intensive);
+  const staging = await site.history();
+
+  await site.reset();
+  await site.advance(15 * DAY);
+  await add(jam, renamed);
+  await site.advance(DAY);
+  await add(renamed);
+  // Staging's older rows are added after production's.
+  for (const batch of batchHistory(staging)) await post("/restore", batch);
+  await site.finishWork();
+  assert.deepEqual(await site.shown("bristol"), ["2027-01-01 New name"]);
+  const combined = await site.history();
+  assert.deepEqual(
+    combined.map(({ change }) => change),
+    ["added", "added", "removed", "added", "added"],
+  );
+
+  assert.deepEqual(summarise(combined).get("bristol-manual"), {
+    current: 1,
+    past: 0,
+  });
+  // It's long enough ago to look as if it expired.
+  await site.advance(60 * DAY);
+  assert.deepEqual(await site.shown("bristol", "LHR"), ["2027-01-01 New name"]);
+
+  await site.reset();
+  // The site also has to sort them, in case they're sent in the wrong order.
+  await post("/restore", combined);
+  assert.deepEqual(await site.query("SELECT uid, json FROM events"), [
+    {
+      uid: "i@google.com",
+      json: '{"title":"New name","start":"2027-01-01","end":"2027-01-02"}',
+    },
+  ]);
 });
 
 test("restoring doesn't replace newer events", async () => {

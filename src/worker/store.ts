@@ -16,6 +16,8 @@ import type { Env } from "./env.ts";
 import {
   appendHistory,
   createHistory,
+  groupByEvent,
+  readHistory,
   type Change,
   type HistoryRow,
 } from "./history.ts";
@@ -603,31 +605,59 @@ export class CalendarStore extends DurableObject<Env> {
 
   /**
    * Restores events from a history, which can be another site's. Include every
-   * row about each event, oldest first. If we already have an event, ours is
-   * probably newer, so it stays. Returns how many it restored.
+   * row about each event. If we already have an event, ours is probably newer,
+   * so it stays. Returns how many it restored.
    *
-   * It also copies the rows to our own history, which ignores any it has.
+   * It also copies the rows to our own history, except for any it has.
    */
   restore(rows: HistoryRow[]): Promise<number> {
     return this.#oneAtATime(async () => {
+      // Organisers might have changed or removed some of them since then.
+      const ours = await this.#ownHistory(rows);
+      const known = new Set(ours.map(({ id }) => id));
+      const newRows = rows.filter(({ id }) => !known.has(id));
+
       let restored = 0;
-      const groups = Map.groupBy(rows, ({ feed, uid }) => `${feed} ${uid}`);
       this.ctx.storage.transactionSync(() => {
-        for (const group of groups.values()) {
+        for (const group of groupByEvent([...ours, ...newRows])) {
           if (this.#restoreEvent(group)) restored++;
-          for (const row of group) this.#addToOutbox(row);
         }
+        for (const row of newRows) this.#addToOutbox(row);
       });
       await this.#work();
       return restored;
     });
   }
 
+  /** Our own history of the events in these rows, saved or not. */
+  async #ownHistory(rows: HistoryRow[]): Promise<HistoryRow[]> {
+    const events = groupByEvent(rows).map(([{ feed, uid }]) => ({ feed, uid }));
+    const waiting = events.flatMap(({ feed, uid }) =>
+      this.#sql
+        .exec<HistoryRow>(
+          `SELECT id, at, feed, uid, change, ics FROM outbox
+            WHERE feed = ? AND uid = ? ORDER BY sequence`,
+          feed,
+          uid,
+        )
+        .toArray(),
+    );
+    if (!this.env.HISTORY || !events.length) return waiting;
+    await createHistory(this.env.HISTORY);
+    return [...(await readHistory(this.env.HISTORY, events)), ...waiting];
+  }
+
   #restoreEvent(rows: HistoryRow[]): boolean {
     const last = rows.at(-1)!;
-    // Expired events have no text of their own. It's also missing if someone
-    // erased it because it was personal.
-    const source = rows.findLast((row) => row.ics);
+    // Find when it last changed. Two sites can both have recorded the same
+    // text, so use the first. Rows about removing or expiring have no text, and
+    // nor do any that were erased for being personal.
+    let source: HistoryRow | undefined;
+    let isNew = true;
+    for (const row of rows) {
+      if (row.ics && (isNew || row.ics !== source?.ics)) source = row;
+      isNew = !row.ics;
+    }
     if (last.change === "removed" || !source) return false;
     const feed = last.feed as FeedName;
     const changedAt = Date.parse(source.at);
