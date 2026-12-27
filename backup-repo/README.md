@@ -13,6 +13,8 @@ A weekly copy of the permanent record of every event on [cicalendar.uk](https://
 3. In the private repository, under **Settings > Secrets and variables > Actions**, add these secrets: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 4. Run the workflow, and check that it adds `staging/`.
 
+Once the site has launched, the workflow also checks that the public repository's dependency updates still run every day, because GitHub turns off schedules in public repositories that have been quiet for 60 days. If that check fails, the backup itself may still have worked.
+
 GitHub emails whoever last changed the workflow's schedule if it fails, unless they've turned that off under **Settings > Notifications > Actions**.
 
 ## Restoring

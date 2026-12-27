@@ -314,6 +314,8 @@ Maintainers' tools are all under `/admin/`, which doesn't exist unless `ADMIN_TO
 
 GitHub's own automatic merging relies on checks that might have used an older `main`, and Cloudflare deploys `main` without waiting for tests. So a daily workflow tests the exact result, one update at a time. The part that runs the new packages can't write to the repo.
 
+GitHub could turn that workflow off after 60 quiet days, so the private backup repo's weekly workflow checks on it. The design session suggested this.
+
 ## 50. Check the settings before each deployment
 
 27 December 2026 · John asked for this; Claude chose how · not yet reviewed

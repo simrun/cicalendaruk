@@ -256,6 +256,8 @@ A filter is a function that takes an event and returns whether to show it. `src/
 - **How:** every day, a [workflow](../.github/workflows/merge-dependency-updates.yml) chooses one update that's ready. It runs all the tests on what `main` would become, then merges it if nothing has changed since. That matters because Cloudflare deploys whatever is on `main`, even if tests fail there.
 - **Wait 3 days before taking new releases,** since malicious ones are usually caught quickly. Only security fixes for `dependencies` skip this. The workflow goes by the age of the update's newest commit, because Dependabot's own delay never applies to security fixes, and may not cover indirect packages.
 - **Failed updates email the maintainers, and need dealing with within 90 days.** The workflow mentions them in a comment, and tries again every two weeks. Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
+- **The backup repo checks that the workflow still runs.** GitHub [turns off schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) in public repos after 60 days without activity, so if merging stopped, the workflow could go quiet too. The private repo's weekly [backup](#backup) fails if this hasn't run for 3 days, which sends an email.
+- **Dependabot's branches don't get previews.** Building one would run new packages with access to Cloudflare and the feeds' addresses, before the 3-day wait. Workers Builds can't exclude branches by name, so staging's preview builds ignore changes to only `package.json` and `package-lock.json` **(unverified)**.
 - **Only npm packages are covered.** GitHub doesn't let workflows change workflows, so the actions they use need updating by hand.
 
 None of this has run yet **(unverified)**, as GitHub only uses it from `main`. The [launch checklist](#launch-checklist) says what to check.
@@ -303,7 +305,7 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Prepare
 
-1. **Set up alert emails.** Claude onboards `cicalendar.uk` under Email Sending. John verifies his address, and any other maintainer verifies theirs. John adds `ALERTS_TO` to `cicalendaruk-staging`.
+1. **Set up alert emails.** Claude onboards `cicalendar.uk` under Email Sending. Each maintainer verifies their own address. John adds `ALERTS_TO` to `cicalendaruk-staging`.
    - Onboarding adds a DMARC record that makes others reject emails from `@cicalendar.uk` unless Cloudflare sent them. The domain has no email today, so nothing should be affected.
    - _Undo:_ remove the domain from Email Sending, and delete any `_dmarc` and `cf-bounce` DNS records it leaves.
 2. **Try everything on staging.** John adds a long random `ADMIN_TOKEN` to `cicalendaruk-staging`. Then someone who knows it, and has the `ICS_URL_*` values, runs these. John deletes `ADMIN_TOKEN` afterwards.
@@ -320,6 +322,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - Claude: an empty Worker called `cicalendaruk-production`, with no routes.
    - John: that Worker's secrets, which are `ALERTS_TO` and every `ICS_URL_*` in `src/config.ts`.
    - Claude: its connection to this repo, as described in the [README](../README.md#cloudflare-settings). Pushing to `main` before step 7 would make a build fail, which is harmless.
+   - Claude: on `cicalendaruk-staging`, exclude `package.json` and `package-lock.json` from preview builds' watch paths (`path_excludes` in the API's `previews_base_config`), so that [Dependabot's branches don't get previews](#dependencies-and-updates). Check that pushing to `staging` still deploys. _Undo:_ remove them.
 6. **Stop Cloudflare Pages building `main`.** Otherwise the next step would try to replace the old site.
    - Claude: create a branch called `old-site` from `main`. In the `cicalendaruk` Pages project, turn off automatic production deployments, and set preview branches to "None". Check that cicalendar.uk still works.
    - _If the old site needs an urgent fix_ after this, push it to `old-site`, make that the project's production branch, and turn deployments back on.
@@ -342,9 +345,10 @@ How to move from the old site to this one. Do these in order, and delete this se
 10. **Send all traffic to the Worker,** once John says so. Claude adds `cicalendar.uk/*` and `www.cicalendar.uk/*`.
     - Check every page, both subscribe buttons, all 6 subscriptions, and that Google Analytics counts a visit.
     - _Undo:_ delete all the Worker's routes. Pages still has the old site.
-11. **Move the weekly backup to production.** John changes `SITE` to `production` and `BRANCH` to `main` in the private repo's workflow, runs it, and checks that it adds a `production` folder. _Undo:_ change them back.
+11. **Move the weekly backup to production.** John changes `SITE` to `production` and `BRANCH` to `main` in the private repo's workflow, runs it, and checks that it adds a `production` folder. From then on, it also checks that dependency updates run, so do step 12 on the same day. _Undo:_ change them back.
 12. **Check dependency updates,** which GitHub only starts once they're on `main`.
     - John: under **Settings > Secrets and variables > Actions > Variables**, set `MAINTAINERS` to a list like `@one @two`. Under **Settings > Advanced Security**, turn on Dependabot alerts and security updates.
+    - Claude: check that Dependabot's first branch doesn't get a preview. If it does, close its pull requests and turn off Dependabot until that's fixed.
     - Claude: run the "Merge dependency updates" workflow by hand, and check that it finds nothing to do or merges something suitable. Check that Dependabot opens grouped pull requests within a week, that one merges and deploys by itself, and that a failing one emails the maintainers.
     - _Undo:_ disable the workflow under **Actions**.
 

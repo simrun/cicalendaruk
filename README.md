@@ -44,7 +44,7 @@ Some configuration lives only in Cloudflare, not in this repo. If you change it 
   - **Production branch**: `staging`
   - **Build command**: `npm run build`
   - **Deploy command**: `npx wrangler deploy`
-  - **Preview builds**: on, with the command `npx wrangler preview`
+  - **Preview builds**: on, with the command `npx wrangler preview`. Before launch, exclude `package.json` and `package-lock.json` from their watch paths. See [Dependencies](docs/spec.md#dependencies-and-updates)
   - **Build cache**: off, as installing everything only takes a few seconds
 
   `cicalendaruk-production` should be the same, except:
