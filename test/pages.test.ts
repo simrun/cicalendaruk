@@ -227,29 +227,22 @@ test("unchanged subscriptions aren't sent again", async () => {
   assert.equal(changed.status, 200);
 });
 
-test("subscriptions go back 13 months, but pages show everything", async () => {
+test("pages and subscriptions have every event we know of", async () => {
   site.feeds.events.set("bristol-manual", [
-    event("1@google.com", "Ancient", "20251001T190000", "20251001T210000"),
-    event("2@google.com", "Recent", "20251201T190000", "20251201T210000"),
-    event(
-      "3@google.com",
-      "Long series",
-      "20250101T190000",
-      "20250101T210000",
-      "RRULE:FREQ=MONTHLY;UNTIL=20260201T000000Z",
-    ),
+    event("1@google.com", "Ancient", "20240501T190000", "20240501T210000"),
+    event("2@google.com", "Recent", "20261201T190000", "20261201T210000"),
   ]);
-  const shown = await site.shown("bristol", "LHR");
-  assert.equal(shown.length, 2 + 13);
-  const text = await (await site.subscribe("bristol=all")).text();
-  assert.doesNotMatch(text, /Ancient/);
-  assert.match(text, /Recent/);
-  assert.match(text, /Long series/);
-
-  await site.advance(60 * DAY);
+  assert.equal((await site.shown("bristol", "LHR")).length, 2);
+  await site.advance(400 * DAY);
   await site.tick();
-  const later = await (await site.subscribe("bristol=all")).text();
-  assert.doesNotMatch(later, /Recent/);
+  for (const address of [
+    "/subscribe.ics?bristol=all",
+    "/feeds/bristol-manual.ics",
+  ]) {
+    const text = await (await site.fetch(address)).text();
+    assert.match(text, /SUMMARY:Ancient/);
+    assert.match(text, /SUMMARY:Recent/);
+  }
 });
 
 test("repeating events carry on appearing as time passes", async () => {

@@ -53,8 +53,8 @@ const EXPIRES_AFTER = 30 * DAY;
 const TRUST_EMPTY_AFTER = 7 * DAY;
 /** Email if this many events vanish at once. */
 const MANY_EVENTS = 20;
-/** How far ahead to show repeating events, and how far back to offer. */
-const THIRTEEN_MONTHS = 396 * DAY;
+/** How far ahead to show repeating events. */
+const HORIZON = 396 * DAY; // 13 months
 
 // Workers on the free plan get 10 ms of CPU time per request. Durable Objects
 // have been given far more, but we don't rely on that, so work is done in steps
@@ -689,7 +689,7 @@ export class CalendarStore extends DurableObject<Env> {
   // Processing
 
   #horizon(): number {
-    return this.now() + THIRTEEN_MONTHS;
+    return this.now() + HORIZON;
   }
 
   /**
@@ -841,18 +841,14 @@ export class CalendarStore extends DurableObject<Env> {
     state,
   }: OutputRow): Promise<void> {
     const column = format === "json" ? "json" : "subscription_ics";
-    // Calendar apps only get recent events, but the website shows everything.
-    const cutoff =
-      format === "json" ? -Number.MAX_SAFE_INTEGER : this.#cutoff();
     const parts = this.#sql
       .exec<{ text: string }>(
         `SELECT ${column} AS text FROM events
-          WHERE feed = ? AND state = ? AND ${column} <> '' AND last_end >= ?
+          WHERE feed = ? AND state = ? AND ${column} <> ''
             AND NOT EXISTS (SELECT 1 FROM json_each(hidden_in) WHERE value = ?)
           ORDER BY uid`,
         feed,
         state,
-        cutoff,
         region,
       )
       .toArray()
@@ -907,11 +903,6 @@ export class CalendarStore extends DurableObject<Env> {
     });
   }
 
-  /** Only changes once a day, so that subscriptions stay the same between. */
-  #cutoff(): number {
-    return Math.floor(this.now() / DAY) * DAY - THIRTEEN_MONTHS;
-  }
-
   // ---------------------------------------------------------------------------
   // Regular jobs
 
@@ -924,12 +915,20 @@ export class CalendarStore extends DurableObject<Env> {
       const today = new Date(now).toISOString().slice(0, 10);
       if (this.#getMeta("day") !== today) {
         this.ctx.storage.transactionSync(() => {
-          this.#sql.exec(
-            `INSERT OR IGNORE INTO todo_events
-              SELECT feed, uid FROM events WHERE continues = 1`,
-          );
-          for (const feed of feedNames) {
-            if (this.#feed(feed).checked_at !== null) {
+          // Show another day of events that repeat for ever.
+          for (const { feed, uid } of this.#sql.exec<{
+            feed: FeedName;
+            uid: string;
+          }>("SELECT feed, uid FROM events WHERE continues = 1")) {
+            this.#sql.exec(
+              "INSERT OR IGNORE INTO todo_events (feed, uid) VALUES (?, ?)",
+              feed,
+              uid,
+            );
+            if (
+              feedNames.includes(feed) &&
+              this.#feed(feed).checked_at !== null
+            ) {
               this.#queueOutputs(feed, ["past", "live"]);
             }
           }

@@ -211,7 +211,7 @@ This can't report the site being completely down.
 - **The code holds the only list of them.** Today that's `src/app/subscribe.ics/route.ts`; the rewrite should replace its logic with one plain list. Comments there must say never to remove an entry, and to check with a maintainer before adding one, because we'd have to support it forever.
 - **Any other parameters return 404,** so we can add options later without changing what existing URLs mean.
 - **`restofuk=multiday` doesn't check length.** Organisers police this themselves, and it has worked: of 13 events, only one arguably didn't belong.
-- **They go back 13 months.** London would be about 860 KB before compression, half its current size. Google and Bookwhen events go back equally far.
+- **They include every event we know of.** With all history, London & UK is about 1,655 KB, or 208 KB compressed. On the old site it was 1,752 KB, or 360 KB compressed.
 - **Never return a partial calendar as a success.** Apps would treat missing events as deleted. With no stored copy at all, return a 5xx error.
 - **Output is stable:** the same events give the same file, so apps can skip downloading it if they support `ETag` **(unverified for Apple)**. Events need a `DTSTAMP`, so use the time the event last changed.
 - **Leave out a feed's own time zone definitions,** except for zones other than London, and send a complete one for London.
@@ -220,7 +220,7 @@ This can't report the site being completely down.
 
 ### Single feeds for other websites
 
-Other websites import some of our feeds from `/feeds/<name>.ics`. In a week of December 2026, these were DanceResource (danceresource.org, about 80 requests a day for 8 feeds) and ConsciousDance (barefoot.dance, 6 a day for 6 feeds). The old site fetched from Google or Bookwhen each time. Now they work like subscriptions: they come from the stored copies, go back 13 months, and return an error rather than an incomplete calendar.
+Other websites import some of our feeds from `/feeds/<name>.ics`. In a week of December 2026, these were DanceResource (danceresource.org, about 80 requests a day for 8 feeds) and ConsciousDance (barefoot.dance, 6 a day for 6 feeds). The old site fetched from Google or Bookwhen each time. Now they work like subscriptions: they come from the stored copies, include every event, and return an error rather than an incomplete calendar.
 
 `src/config.ts` lists the 9 that are used, separately from the feeds themselves, so that adding a feed doesn't commit us to another address.
 
@@ -270,14 +270,14 @@ When adding a test for something important, break the code on purpose to check t
 
 ### Free plan limits
 
-| Resource                | Free limit            | Expected                                                  |
-| ----------------------- | --------------------- | --------------------------------------------------------- |
-| Worker requests         | 100,000 a day         | under 10,000 a day                                        |
-| Durable Object requests | 100,000 a day         | a few thousand a day                                      |
-| Durable Object storage  | 5 GB                  | a few MB                                                  |
-| Durable Object rows     | 100,000 written a day | 4,709 to load everything, about 350 for the daily rebuild |
-| D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it                  |
-| Bandwidth               | no charge             | was about 1 GB a day before compression                   |
+| Resource                | Free limit            | Expected                                                    |
+| ----------------------- | --------------------- | ----------------------------------------------------------- |
+| Worker requests         | 100,000 a day         | under 10,000 a day                                          |
+| Durable Object requests | 100,000 a day         | a few thousand a day                                        |
+| Durable Object storage  | 5 GB                  | a few MB                                                    |
+| Durable Object rows     | 100,000 written a day | 4,709 to load everything, then few unless something changes |
+| D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it                    |
+| Bandwidth               | no charge             | was about 1 GB a day before compression                     |
 
 ## Moving from the current site
 

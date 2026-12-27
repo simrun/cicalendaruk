@@ -144,7 +144,17 @@ test("a first copy that's stopped partway isn't shown", async () => {
 });
 
 test("changes that are only partly saved aren't shown the next day", async () => {
-  site.feeds.events.set("bristol-manual", many(50));
+  site.feeds.events.set("bristol-manual", [
+    ...many(50),
+    // The site rebuilds the feed each day to show more of this.
+    event(
+      "forever@google.com",
+      "Forever",
+      "20261201",
+      "20261202",
+      "RRULE:FREQ=YEARLY",
+    ),
+  ]);
   await site.events("bristol", "LHR");
   const before = await site.shown("bristol");
   site.feeds.events.set("bristol-manual", many(95, "Other"));
@@ -152,7 +162,7 @@ test("changes that are only partly saved aren't shown the next day", async () =>
   await site.advance(15 * MINUTE);
   await site.events("bristol", "LHR").catch(() => {});
   await site.stopAfter(0);
-  // Every subscription is rebuilt each day, but this feed isn't ready.
+  // Tomorrow it's rebuilt anyway, but it isn't ready.
   site.feeds.fault = "error";
   await site.advance(DAY);
   await site.tick();
@@ -221,7 +231,7 @@ test("filters hide events, including past ones, in one region", async () => {
   ]);
   const titles = async (query: string) =>
     (await (await site.subscribe(query)).text()).match(/SUMMARY/g)?.length;
-  assert.equal(await titles("bristol=all"), 3); // One is too old.
+  assert.equal(await titles("bristol=all"), 4);
   assert.equal(await titles("southwest=all"), 2);
 });
 

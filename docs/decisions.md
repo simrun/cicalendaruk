@@ -44,7 +44,7 @@ Losing the responsive layout to simplify the code was suggested and rejected.
 
 ## 6. Keep every event forever
 
-25 December 2026 · John
+25 December 2026 · John · changed by entry 46
 
 Subscriptions go back 13 months, and Google and Bookwhen events go back equally far. The website shows everything, since that turned out not to slow it down.
 
@@ -287,3 +287,9 @@ Bookwhen's feeds include duplicated events before the organiser has renamed them
 27 December 2026 · Claude, for John · not yet reviewed
 
 Restoring sends the history of each event to the site, which works out its state. That's safe to run on a site that's already in use, and more than once. It lets production start from staging's history, so that events which expire before the launch aren't lost.
+
+## 46. Give subscriptions every event, not just 13 months
+
+27 December 2026 · Claude proposed, John agreed
+
+Changes entry 6. Even with all history, London's subscription should be smaller than on the old site.
