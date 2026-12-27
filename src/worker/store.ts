@@ -4,6 +4,7 @@ import {
   feedNames,
   feeds,
   feedsIn,
+  isUnfinishedCopy,
   regionConfig,
   regionNames,
   type FeedName,
@@ -33,7 +34,9 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 /** Don't refresh a feed more often than this, whoever asks. */
-const MIN_INTERVAL = MINUTE;
+const MIN_INTERVAL = 10 * SECOND;
+/** After this long, the Worker gives up fetching a feed. */
+export const FETCH_TIMEOUT = 10 * SECOND;
 /** How long to avoid using a location for a feed after it fails. */
 const BLOCKED_FOR = 15 * MINUTE;
 /**
@@ -181,7 +184,10 @@ export class CalendarStore extends DurableObject<Env> {
       if (version === knownVersion) return json;
       return `${json.slice(0, -1)},"events":[${body ?? ""}]}`;
     });
-    return encode(`{"version":"${version}","feeds":[${entries.join()}]}`);
+    const now = new Date(this.now()).toISOString();
+    return encode(
+      `{"version":"${version}","now":"${now}","feeds":[${entries.join()}]}`,
+    );
   }
 
   /**
@@ -262,7 +268,7 @@ export class CalendarStore extends DurableObject<Env> {
     location: string,
     maxAge: number,
     limit = Infinity,
-  ): FeedName[] {
+  ): { chosen: FeedName[]; startedAt: number } {
     const now = this.now();
     const chosen = this.#sql
       .exec<{ name: FeedName }>(
@@ -289,7 +295,7 @@ export class CalendarStore extends DurableObject<Env> {
         name,
       );
     }
-    return chosen;
+    return { chosen, startedAt: now };
   }
 
   /**
@@ -300,7 +306,7 @@ export class CalendarStore extends DurableObject<Env> {
     return candidates.some((name) => {
       const { attempted_at, shown_at } = this.#feed(name);
       return (
-        attempted_at > this.now() - 10 * SECOND &&
+        attempted_at > this.now() - FETCH_TIMEOUT &&
         attempted_at > (shown_at ?? 0)
       );
     });
@@ -321,11 +327,14 @@ export class CalendarStore extends DurableObject<Env> {
    * Saves a calendar that the caller fetched. Returns false if it isn't a
    * complete one. Google sometimes returns a CAPTCHA page instead, even with a
    * success status, when it blocks Cloudflare's shared IP addresses.
+   *
+   * @param startedAt From chooseFeeds. Changes made after this might be missing.
    */
   async save(
     feed: FeedName,
     body: ReadableStream<Uint8Array>,
     location: string,
+    startedAt: number,
   ): Promise<boolean> {
     // The connection can fail or time out partway.
     const text = await new Response(body).text().catch(() => "");
@@ -339,13 +348,19 @@ export class CalendarStore extends DurableObject<Env> {
       return false;
     }
     await this.#oneAtATime(async () => {
-      await this.#saveChanges(feed, text);
+      // Don't let a slow fetch undo a more recent one.
+      if (startedAt < (this.#feed(feed).checked_at ?? 0)) return;
+      await this.#saveChanges(feed, text, startedAt);
       await this.#work();
     });
     return true;
   }
 
-  async #saveChanges(feed: FeedName, text: string): Promise<void> {
+  async #saveChanges(
+    feed: FeedName,
+    text: string,
+    startedAt: number,
+  ): Promise<void> {
     const now = this.now();
     const { events, timeZones } = splitCalendar(text);
     const previous = this.#feed(feed);
@@ -427,7 +442,7 @@ export class CalendarStore extends DurableObject<Env> {
       this.#sql.exec(
         `UPDATE feeds SET checked_at = ?, empty_since = ?, saving = 0,
           time_zones = ? WHERE name = ?`,
-        now,
+        startedAt,
         emptySince,
         // Keep old ones, for events that we still have but the feed doesn't.
         JSON.stringify({ ...JSON.parse(previous.time_zones), ...timeZones }),
@@ -479,29 +494,56 @@ export class CalendarStore extends DurableObject<Env> {
         uid,
       );
     } else {
-      this.#sql.exec(
-        `INSERT INTO events (feed, uid, ics, changed_at, state)
-          VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT DO UPDATE SET ics = excluded.ics,
-            changed_at = excluded.changed_at, state = excluded.state`,
+      this.#putEvent(
         feed,
         uid,
-        ics,
+        ics!,
         now,
         change === "imported" ? "past" : "live",
       );
-      this.#sql.exec(
-        "INSERT OR IGNORE INTO todo_events (feed, uid) VALUES (?, ?)",
-        feed,
-        uid,
-      );
     }
+    this.#addToOutbox({
+      id: crypto.randomUUID(),
+      at: new Date(now).toISOString(),
+      feed,
+      uid,
+      change,
+      ics,
+    });
+  }
+
+  #putEvent(
+    feed: FeedName,
+    uid: string,
+    ics: string,
+    changedAt: number,
+    state: State,
+  ): void {
+    this.#sql.exec(
+      `INSERT INTO events (feed, uid, ics, changed_at, state)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT DO UPDATE SET ics = excluded.ics,
+          changed_at = excluded.changed_at, state = excluded.state`,
+      feed,
+      uid,
+      ics,
+      changedAt,
+      state,
+    );
+    this.#sql.exec(
+      "INSERT OR IGNORE INTO todo_events (feed, uid) VALUES (?, ?)",
+      feed,
+      uid,
+    );
+  }
+
+  #addToOutbox({ id, at, feed, uid, change, ics }: HistoryRow): void {
     if (this.env.PREVIEW) return;
     this.#sql.exec(
       `INSERT INTO outbox (id, at, feed, uid, change, ics)
         VALUES (?, ?, ?, ?, ?, ?)`,
-      crypto.randomUUID(),
-      new Date(now).toISOString(),
+      id,
+      at,
       feed,
       uid,
       change,
@@ -557,6 +599,60 @@ export class CalendarStore extends DurableObject<Env> {
       await this.#work();
       return added;
     });
+  }
+
+  /**
+   * Restores events from a history, which can be another site's. Include every
+   * row about each event, oldest first. If we already have an event, ours is
+   * probably newer, so it stays. Returns how many it restored.
+   *
+   * It also copies the rows to our own history, which ignores any it has.
+   */
+  restore(rows: HistoryRow[]): Promise<number> {
+    return this.#oneAtATime(async () => {
+      let restored = 0;
+      const groups = Map.groupBy(rows, ({ feed, uid }) => `${feed} ${uid}`);
+      this.ctx.storage.transactionSync(() => {
+        for (const group of groups.values()) {
+          if (this.#restoreEvent(group)) restored++;
+          for (const row of group) this.#addToOutbox(row);
+        }
+      });
+      await this.#work();
+      return restored;
+    });
+  }
+
+  #restoreEvent(rows: HistoryRow[]): boolean {
+    const last = rows.at(-1)!;
+    // Expired events have no text of their own. It's also missing if someone
+    // erased it because it was personal.
+    const source = rows.findLast((row) => row.ics);
+    if (last.change === "removed" || !source) return false;
+    const feed = last.feed as FeedName;
+    const changedAt = Date.parse(source.at);
+
+    const [ours] = this.#sql
+      .exec<EventRow>(
+        "SELECT * FROM events WHERE feed = ? AND uid = ?",
+        feed,
+        last.uid,
+      )
+      .toArray();
+    // If it's the same, only the time that it last changed needs restoring.
+    const isSame = ours?.ics === source.ics && changedAt < ours.changed_at;
+    if (ours && !isSame) return false;
+
+    const isPast = last.change === "expired" || last.change === "imported";
+    this.#putEvent(
+      feed,
+      last.uid,
+      source.ics!,
+      changedAt,
+      ours?.state ?? (isPast ? "past" : "live"),
+    );
+    this.#queueOutputs(feed, ["past", "live"]);
+    return !ours;
   }
 
   // ---------------------------------------------------------------------------
@@ -669,10 +765,13 @@ export class CalendarStore extends DurableObject<Env> {
       for (const { feed, uid, ics, changed_at } of rows) {
         try {
           const result = processEvent(ics, feed, changed_at, this.#horizon());
-          const hiddenIn = regionNames.filter((region) =>
-            regionConfig[region].feeds.some(
-              (f) => f.feed === feed && f.filter && !f.filter(result.event),
-            ),
+          const isCopy = isUnfinishedCopy(feed, result.event.title);
+          const hiddenIn = regionNames.filter(
+            (region) =>
+              isCopy ||
+              regionConfig[region].feeds.some(
+                (f) => f.feed === feed && f.filter && !f.filter(result.event),
+              ),
           );
           this.#sql.exec(
             `UPDATE events SET json = ?, subscription_ics = ?, hidden_in = ?,

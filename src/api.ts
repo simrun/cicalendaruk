@@ -6,12 +6,17 @@ import type { FeedName } from "./config.ts";
 export interface RegionEvents {
   /** Changes if the events do. */
   version: string;
+  /** The time on the server, to compare with `checked`. */
+  now: string;
   feeds: {
     name: FeedName;
     label: string;
     color: string;
     textColor?: string;
-    /** When we last got a copy, or null if we never have. */
+    /**
+     * When we started fetching this copy, or null if we never have. It includes
+     * any changes that organisers made before then.
+     */
     checked: string | null;
     /** Left out if the browser said that it already has this version. */
     events?: Occurrence[];

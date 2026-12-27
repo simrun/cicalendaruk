@@ -1,7 +1,13 @@
 import ICAL from "ical.js";
 
-import { feedNames, feeds, type FeedName } from "../src/config.ts";
+import {
+  feedNames,
+  feeds,
+  isUnfinishedCopy,
+  type FeedName,
+} from "../src/config.ts";
 import { splitCalendar } from "../src/worker/ics.ts";
+import { LONDON, toWall, wallToString } from "../src/worker/time.ts";
 
 export interface ImportedEvent {
   feed: FeedName;
@@ -12,6 +18,15 @@ export interface ImportedEvent {
 type Property = [string, Record<string, string>, string, ...unknown[]];
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Copies that an organiser had renamed, but not yet moved to the right date,
+ * when the Apps Script saved them. They're on the wrong day of the week.
+ */
+const leftovers = [
+  "2025-08-09T06:00:00Z Monday Contact Improv Jam",
+  "2025-10-28T08:00:00Z Monday CI Jam : Dress up jam",
+];
 
 /**
  * Finds past events that only the merged London calendar still has.
@@ -46,8 +61,14 @@ export function planImport(
     }
   }
 
-  const events: ImportedEvent[] = [];
   const unmatched: string[] = [];
+  const found: {
+    feed: FeedName;
+    prefix: string;
+    page: string;
+    id: string;
+    event: Property[];
+  }[] = [];
   for (const ics of splitCalendar(merged).events.values()) {
     const [event, ...others] = parse(ics);
     const description = event.find(([name]) => name === "description");
@@ -65,24 +86,60 @@ export function planImport(
       continue;
     }
 
-    const uid = account.prefix + link[3];
+    const title = textOf(event, "summary");
+    if (isUnfinishedCopy(account.feed, title)) continue;
+    if (leftovers.includes(describe(event))) continue;
+    description![3] = String(description![3]).slice(0, link.index);
+    found.push({ ...account, page: link[1], id: link[3], event });
+  }
+
+  // Sometimes several dates link to the page for one of them. That one keeps
+  // the ID, so put it first.
+  found.sort((a, b) => Number(isOnLinkedDate(b)) - Number(isOnLinkedDate(a)));
+  const events = new Map<string, ImportedEvent>();
+  for (const item of found) {
+    const { feed, prefix, page, event } = item;
+    let uid = prefix + item.id;
+    if (events.has(uid)) {
+      uid = prefix + item.id.replace(/\d{14}$/, ukDigits(startOf(event)));
+      // That date also has its own page, so this is a duplicate.
+      if (events.has(uid)) continue;
+    }
     // If it's recent but not in its feed, then the organiser removed it.
     const isOld = startOf(event) < now - 92 * DAY;
     if (currentUids.has(uid) || !isOld) continue;
 
-    description![3] = String(description![3]).slice(0, link.index);
     const properties = event.filter(
       ([name]) => name !== "uid" && name !== "url" && name !== "dtstamp",
     );
     properties.unshift(["uid", {}, "text", uid]);
-    properties.push(["url", {}, "uri", link[1]]);
-    events.push({
-      feed: account.feed,
+    properties.push(["url", {}, "uri", page]);
+    events.set(uid, {
+      feed,
       uid,
       ics: new ICAL.Component(["vevent", properties, []]).toString() + "\r\n",
     });
   }
-  return { events, unmatched };
+  return { events: [...events.values()], unmatched };
+}
+
+/** Bookwhen IDs end with when the event starts, such as 20260409100000. */
+function ukDigits(time: number): string {
+  return wallToString(toWall(time, LONDON), false).replace(/\D/g, "");
+}
+
+function isOnLinkedDate({
+  id,
+  event,
+}: {
+  id: string;
+  event: Property[];
+}): boolean {
+  return id.endsWith(ukDigits(startOf(event)));
+}
+
+function textOf(event: Property[], name: string): string {
+  return String(event.find((property) => property[0] === name)?.[3] ?? "");
 }
 
 function parse(ics: string): Property[][] {
@@ -106,7 +163,7 @@ function startOf(event: Property[]): number {
 /** Enough to recognise the same event in both calendars. */
 function describe(event: Property[]): string {
   const [start, title] = ["dtstart", "summary"].map((name) =>
-    String(event.find((property) => property[0] === name)?.[3] ?? ""),
+    textOf(event, name),
   );
   return `${start} ${title.trim()}`;
 }

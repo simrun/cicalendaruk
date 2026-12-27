@@ -59,3 +59,40 @@ test("past events are matched to their original feed and ID", () => {
   assert.match(ics, /URL.*:https:\/\/bookwhen\.com\/rick\/e\/ev-s2-/);
   assert.match(ics, /END:VEVENT\r\n$/);
 });
+
+test("unfinished copies and duplicate dates aren't imported", () => {
+  const feeds = new FakeFeeds();
+  feeds.events.set("mariechabert", [
+    bookwhenEvent("marie", "s1", "Class", "20261209"),
+  ]);
+  const current = { mariechabert: feeds.text("mariechabert") };
+  const page = (id: string, day: string) =>
+    `https://bookwhen.com/marie/e/ev-${id}-${day}190000`;
+  feeds.events.set("london-manual", [
+    copied("1", "Copy of: Class", "20250501", page("s2", "20250501")),
+    copied("2", "Copy 3 of: Class", "20250502", page("s3", "20250502")),
+    // All four link to the first date, and one also has its own page.
+    copied("3", "Course", "20250104", page("s4", "20250101")),
+    copied("4", "Course", "20250102", page("s4", "20250101")),
+    copied("5", "Course", "20250101", page("s4", "20250101")),
+    copied("6", "Course", "20250103", page("s4", "20250101")),
+    copied("7", "Course", "20250103", page("s4", "20250103")),
+    event(
+      "8@google.com",
+      "Monday Contact Improv Jam",
+      "20250809T060000Z",
+      "20250809T070000Z",
+      `DESCRIPTION:${page("s5", "20250809")}`,
+    ),
+  ]);
+  const plan = planImport(feeds.text("london-manual"), current, NOW);
+  assert.deepEqual(plan.unmatched, []);
+  assert.deepEqual(
+    plan.events
+      .map(({ uid, ics }) => `${uid} ${/DTSTART:(\d+)/.exec(ics)![1]}`)
+      .sort(),
+    ["20250101", "20250102", "20250103", "20250104"].map(
+      (day) => `bwnp-marie-ev-s4-${day}190000 ${day}`,
+    ),
+  );
+});

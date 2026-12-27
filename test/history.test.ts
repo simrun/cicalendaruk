@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bookwhenEvent } from "./fake-feeds.ts";
+import { batchHistory } from "../scripts/batch-history.ts";
+import { bookwhenEvent, event, weeklySeries } from "./fake-feeds.ts";
 import { intensive, jam, useSite } from "./helpers.ts";
-import { HOUR, MINUTE } from "./site.ts";
+import { DAY, HOUR, MINUTE, START } from "./site.ts";
 
 const site = useSite();
 
@@ -184,4 +185,143 @@ test("alerts wait, without retrying, until email is set up", async () => {
   await site.tick();
   await (await site.store()).runAlarm();
   assert.equal((await (await site.store()).emails()).length, 1);
+});
+
+/** A history with every kind of change, and what the site shows for it. */
+async function makeHistory() {
+  const [expires, copy, stays] = [
+    bookwhenEvent("x", "s1", "Expires", "20261201"),
+    bookwhenEvent("x", "s2", "Copy of: Expires", "20261216"),
+    bookwhenEvent("x", "s3", "Stays", "20270301"),
+  ];
+  const removed = event(
+    "removed@google.com",
+    "Removed",
+    "20270101",
+    "20270102",
+  );
+  const renamed = event("jam@google.com", "Renamed", "20270103", "20270104");
+  const past = {
+    feed: "brighton-movingstillness",
+    uid: "bwnp-x-ev-s0-20240601190000",
+    ics: "BEGIN:VEVENT\r\nUID:bwnp-x-ev-s0-20240601190000\r\nDTSTART:20240601T180000Z\r\nSUMMARY:Imported\r\nEND:VEVENT\r\n",
+  };
+  await post("/import", [past]);
+  site.feeds.events.set("brighton-movingstillness", [expires, copy, stays]);
+  site.feeds.events.set("bristol-manual", [jam, removed, ...weeklySeries()]);
+  const visit = async () => {
+    await site.events("brighton", "LHR");
+    await site.events("bristol", "LHR");
+  };
+  await visit();
+  await site.advance(DAY);
+  site.feeds.events.set("bristol-manual", [renamed, ...weeklySeries()]);
+  await visit();
+  await site.advance(35 * DAY);
+  site.feeds.events.set("brighton-movingstillness", [stays]);
+  await visit();
+  await site.finishWork();
+  return { feeds: site.feeds, now: site.now, visit };
+}
+
+function post(path: string, body: unknown): Promise<Response> {
+  return site.fetch(path, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function snapshot() {
+  const events = async (region: "brighton" | "bristol") =>
+    (await site.events(region)).feeds[0].events;
+  const file = async (query: string) => (await site.subscribe(query)).text();
+  return {
+    brighton: await events("brighton"),
+    bristol: await events("bristol"),
+    // These include when each event last changed.
+    brightonFile: await file("brighton=all"),
+    bristolFile: await file("bristol=all"),
+  };
+}
+
+test("a wiped site can be restored from its history", async () => {
+  const { feeds, now, visit } = await makeHistory();
+  const before = await snapshot();
+  const titles = JSON.stringify(before.brighton);
+  assert.match(titles, /Expires/);
+  assert.match(titles, /Imported/);
+  assert.doesNotMatch(titles, /Copy of/);
+  assert.match(before.bristolFile, /Renamed/);
+  const history = await site.history();
+
+  for (const order of ["restore first", "fetch first"]) {
+    // Also empties the history, like a new site.
+    await site.reset();
+    site.feeds.events.clear();
+    for (const [name, events] of feeds.events) {
+      site.feeds.events.set(name, events);
+    }
+    await site.setClock(now);
+    if (order === "fetch first") await visit();
+    for (const batch of batchHistory(history)) {
+      assert.equal((await post("/restore", batch)).status, 200);
+    }
+    if (order === "restore first") await visit();
+    await site.finishWork();
+    assert.deepEqual(await snapshot(), before, order);
+
+    // The new site has the old history too.
+    const ids = new Set((await site.history()).map(({ id }) => id));
+    for (const { id } of history) assert.ok(ids.has(id));
+    // Restoring again changes nothing.
+    const count = ids.size;
+    for (const batch of batchHistory(history)) {
+      const response = await post("/restore", batch);
+      assert.deepEqual(await response.json(), { restored: 0 });
+    }
+    await site.finishWork();
+    assert.equal((await site.history()).length, count);
+    assert.deepEqual(await snapshot(), before, order);
+  }
+});
+
+test("restoring doesn't replace newer events", async () => {
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.events("bristol", "LHR");
+  await site.finishWork();
+  const [row] = await site.history();
+  site.feeds.events.set("bristol-manual", [
+    event("jam@google.com", "Newer", "20270103", "20270104"),
+  ]);
+  await site.advance(DAY);
+  await site.events("bristol", "LHR");
+  assert.deepEqual(await (await post("/restore", [row])).json(), {
+    restored: 0,
+  });
+  assert.deepEqual(await site.shown("bristol"), ["2027-01-03 Newer"]);
+});
+
+test("restoring copes with an erased event, and rejects nonsense", async () => {
+  const row = {
+    id: "1",
+    at: new Date(START).toISOString(),
+    feed: "bristol-manual",
+    uid: "erased",
+    change: "added",
+    ics: "",
+  };
+  assert.deepEqual(await (await post("/restore", [row])).json(), {
+    restored: 0,
+  });
+  for (const wrong of [
+    { feed: "other" },
+    { change: "other" },
+    { at: "never" },
+    { ics: 1 },
+  ]) {
+    assert.equal((await post("/restore", [{ ...row, ...wrong }])).status, 400);
+  }
+  const noToken = await site.fetch("/restore", { method: "POST", body: "[]" });
+  assert.equal(noToken.status, 404);
 });

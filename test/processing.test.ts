@@ -225,6 +225,41 @@ test("filters hide events, including past ones, in one region", async () => {
   assert.equal(await titles("southwest=all"), 2);
 });
 
+test("unfinished copies of Bookwhen events are stored but not shown", async () => {
+  const titles = [
+    "Copy of: Class",
+    "copy 2 of: Class",
+    "Copycat workshop",
+    "A copy of: nothing",
+  ];
+  const events = titles.map((title, i) =>
+    bookwhenEvent("x", `s${i}`, title, "20261220"),
+  );
+  site.feeds.events.set("brighton-movingstillness", events);
+  // Only Bookwhen does this, so elsewhere it could be a real title.
+  site.feeds.events.set("bristol-manual", [
+    event("1@google.com", "Copy of: Class", "20261220", "20261221"),
+  ]);
+  const text = await (await site.subscribe("brighton=all")).text();
+  assert.deepEqual(
+    [...text.matchAll(/SUMMARY:(.*)\r/g)].map((match) => match[1]).sort(),
+    ["A copy of: nothing", "Copycat workshop"],
+  );
+  assert.equal((await site.shown("brighton")).length, 2);
+  assert.equal((await site.shown("bristol", "LHR")).length, 1);
+
+  await site.finishWork();
+  const history = await site.history("brighton-movingstillness");
+  assert.equal(history.length, 4);
+
+  // It appears once the organiser renames it.
+  events[0].lines[events[0].lines.length - 1] = "SUMMARY:New class";
+  await site.advance(MINUTE);
+  assert.ok(
+    (await site.shown("brighton", "LHR")).some((t) => t.endsWith("New class")),
+  );
+});
+
 test("large feeds are stored in several rows", async () => {
   const events = many(300);
   for (const e of events) e.lines.push(`DESCRIPTION:${"é".repeat(5000)}`);

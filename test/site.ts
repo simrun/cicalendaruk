@@ -5,6 +5,7 @@ import { createTestHarness } from "wrangler";
 import type { RegionEvents } from "../src/api.ts";
 import type { FeedName, RegionName } from "../src/config.ts";
 import type { Env } from "../src/worker/env.ts";
+import type { HistoryRow } from "../src/worker/history.ts";
 import { FakeFeeds } from "./fake-feeds.ts";
 import type { CalendarStore } from "./worker/index.ts";
 
@@ -123,9 +124,7 @@ export class Site {
     throw new Error("Work didn't finish");
   }
 
-  async history(
-    feed?: FeedName,
-  ): Promise<{ change: string; uid: string; ics: string | null }[]> {
+  async history(feed?: FeedName): Promise<HistoryRow[]> {
     const { HISTORY } = await this.#server.getWorker<Env>().getEnv();
     const { results } = await HISTORY!
       .prepare("SELECT * FROM history WHERE feed = coalesce(?, feed)")

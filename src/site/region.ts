@@ -177,14 +177,34 @@ async function load(url: string): Promise<RegionEvents> {
   return data;
 }
 
-let refreshedAt = 0;
+/** The server doesn't fetch a feed again within this long. */
+const MIN_INTERVAL = 10_000;
+
+let secondTry: ReturnType<typeof setTimeout> | undefined;
 
 /** Asks the server to get the latest events, and shows any changes. */
-async function refresh(): Promise<void> {
-  refreshedAt = Date.now();
+async function refresh(isSecondTry = false): Promise<void> {
+  const askedAt = performance.now();
   try {
     const query = new URLSearchParams({ refresh: version ?? "" });
-    showProblems((await load(`${eventsUrl}?${query}`)).feeds);
+    const { feeds, now } = await load(`${eventsUrl}?${query}`);
+    showProblems(feeds);
+    if (isSecondTry) return;
+
+    // An organiser might have reloaded to see an edit they just made. If a copy
+    // is from before we asked, but was too recent to fetch again, then ask once
+    // more when it's old enough. Only compare the server's times with each
+    // other, as this device's clock could be wrong.
+    const waited = performance.now() - askedAt;
+    const ages = feeds
+      .filter((feed) => feed.checked)
+      .map((feed) => Date.parse(now) - Date.parse(feed.checked!))
+      .filter((age) => age > waited && age - waited < MIN_INTERVAL);
+    if (ages.length) {
+      clearTimeout(secondTry);
+      const delay = Math.max(0, MIN_INTERVAL - Math.min(...ages)) + 500;
+      secondTry = setTimeout(() => void refresh(true), delay);
+    }
   } catch (error) {
     console.error(error);
     showMessages([
@@ -205,5 +225,5 @@ await refresh();
 
 // Check again when someone comes back to a tab they left open.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && Date.now() - refreshedAt > 60_000) void refresh();
+  if (!document.hidden) void refresh();
 });

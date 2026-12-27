@@ -269,3 +269,21 @@ Connecting the Worker to whichever branch is being worked on would mean changing
 Changes entry 26. Timers don't run in previews, but they're still useful for checking everything else. Staging stays, for testing timers.
 
 Claude, for John, chose to give previews no history database, and to say so in their settings. If staging or production ever lacks a database, that's a mistake, so changes wait and an alert is raised.
+
+## 43. Refresh feeds older than 10 seconds, and check twice if necessary
+
+27 December 2026 · John asked for this; Claude chose how
+
+John edited an event and reloaded, but the feed had been fetched 32 seconds before the edit, so the 1-minute minimum hid it. Reloading once should be enough. A shorter limit alone wouldn't guarantee that, so the page asks again if its copy is from before it asked.
+
+## 44. Hide unfinished copies of Bookwhen events
+
+27 December 2026 · Claude proposed, after John found them · not yet reviewed
+
+Bookwhen's feeds include duplicated events before the organiser has renamed them. The Apps Script kept 48 of these for ever, so the importer leaves them out too, along with two that had been renamed but not yet moved to the right date.
+
+## 45. Restore by adding events, not replacing them
+
+27 December 2026 · Claude, for John · not yet reviewed
+
+Restoring sends the history of each event to the site, which works out its state. That's safe to run on a site that's already in use, and more than once. It lets production start from staging's history, so that events which expire before the launch aren't lost.

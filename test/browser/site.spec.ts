@@ -212,6 +212,42 @@ test("the page says if events are more than an hour old", async ({
   );
 });
 
+test("reloading once after an edit is enough", async ({
+  site,
+  page,
+  context,
+}) => {
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.events("bristol", "LHR");
+  // Too soon to fetch it again.
+  await site.advance(4000);
+  site.feeds.events.set("bristol-manual", [
+    event(
+      "jam@google.com",
+      "Edited jam",
+      "20261219T190000Z",
+      "20261219T210000Z",
+    ),
+  ]);
+  await context.clock.install({ time: site.now });
+  let refreshes = 0;
+  page.on("requestfinished", (request) => {
+    if (request.url().includes("refresh=")) refreshes++;
+  });
+  await open({ site, page }, "/bristol");
+  await expect(page.getByText("Friday jam")).toBeVisible();
+  await expect.poll(() => refreshes).toBe(1);
+
+  await site.advance(7000);
+  await context.clock.runFor(7000);
+  await expect(page.getByText("Edited jam")).toBeVisible();
+  expect(refreshes).toBe(2);
+  // It only asks once more.
+  await site.advance(MINUTE);
+  await context.clock.runFor(MINUTE);
+  expect(refreshes).toBe(2);
+});
+
 test("coming back to an open tab checks for changes", async ({
   site,
   page,

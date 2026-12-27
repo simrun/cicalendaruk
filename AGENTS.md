@@ -85,5 +85,6 @@ Workers keeps logs for a few days, in the dashboard under the Worker's **Observa
 - The token can't read Workers Builds logs. GitHub shows whether a build passed, but ask the user for the log.
 - The environment has real `ICS_URL_*` values, so check that a command won't print them or contact the feeds.
 - For lookups, prefer `cf`, Wrangler or the REST API to the Cloudflare connector, which often prompts the user.
+- Node's `fetch` ignores the proxy unless `NODE_USE_ENV_PROXY=1` is set, which the import and restore scripts need.
 - For changes, use the connector, after the user agrees. The token can't make them.
 - `cf` is a wrapper installed by the environment's setup script, because `cf` ignores the proxy by default. If it fails with `fetch failed`, the workaround has probably stopped working, so use Wrangler or the REST API and tell the user.

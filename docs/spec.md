@@ -69,7 +69,7 @@ flowchart TD
 
 | When                                  | Refreshes a feed if its copy is older than     |
 | ------------------------------------- | ---------------------------------------------- |
-| Someone opens a calendar page         | 1 minute                                       |
+| Someone opens a page or returns to it | 10 seconds                                     |
 | Every 5 minutes, on a timer           | 30 minutes                                     |
 | A calendar app fetches a subscription | 45 minutes, meaning the timer didn't manage it |
 
@@ -77,9 +77,10 @@ So copies are normally at most 35 minutes old, or 45 if many feeds are due at on
 
 - **The stored copy is always served immediately.** On a page, the new version replaces it a second or two later if anything changed.
 - **Pages ask twice:** first for the stored copy, then to refresh it. The second reply waits for the refresh, and leaves out the events if they haven't changed. So the page always knows whether it's up to date, without having to guess how long to wait.
-- **A refresh finishes even if the visitor leaves,** because the Worker passes it to `waitUntil`. Otherwise Cloudflare may cancel it, which wastes that visitor's location and stops anyone else from trying for a minute. This worked on staging. The local runtime doesn't cancel work when a visitor disconnects, so the test only imitates that.
+- **A refresh finishes even if the visitor leaves,** because the Worker passes it to `waitUntil`. Otherwise Cloudflare may cancel it, which wastes that visitor's location and delays anyone else from trying. This worked on staging. The local runtime doesn't cancel work when a visitor disconnects, so the test only imitates that.
+- **Reloading once after an edit is enough.** If a feed was fetched just before a page asked, it's too soon to fetch again, so the copy might not have an edit that was just made. The page then asks once more, as soon as it's allowed. A copy's age counts from when its fetch started, since it might not have later edits.
 - **Old events are never sent as if they were new.** Changes take a moment to process after they're saved, so the store records separately when it last got a copy of each feed, and which copy it's sending. A visitor waits for the second to catch up, for up to 10 seconds.
-- **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once a minute.
+- **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once every 10 seconds.
 - **If a location fails to fetch a feed,** it isn't asked for that feed again for 15 minutes, and the next request from another location gets a turn straight away. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
 - **The timer runs every 5 minutes and refreshes up to 3 feeds that are due,** so one run never handles them all. We can't choose where it runs.
 - **Responses must be complete calendars.** Google sometimes returns a CAPTCHA page, sometimes with a success status. Anything without both `BEGIN:VCALENDAR` and `END:VCALENDAR` counts as a failure and never replaces a good copy.
@@ -134,7 +135,7 @@ Saving progress after a CPU limit is **(unverified)**, because the local runtime
 
 ### Live data (Durable Object, SQLite)
 
-For serving the site. It can be rebuilt from the history below.
+For serving the site. It can be rebuilt from the history below, using `scripts/restore-history.ts`.
 
 - One row per event, with its original text and its expanded dates.
 - For each region and feed, all of its events joined together, ready to send. A request only reads these, which matters because the free plan allows 5 million rows read a day and London alone has over 1,000 events. After an edit, only that feed is joined again.
@@ -148,6 +149,7 @@ A private, append-only record of every change to every feed. Once Bookwhen drops
 
 - **Each row** is one event added, changed, removed, expired or imported: when, which feed, its `UID`, and its full ICS text if that changed. This is enough to reconstruct any feed at any time.
 - **The Durable Object creates the table and triggers itself,** so there are no separate database migrations to run.
+- **Restoring:** `scripts/restore-history.ts` rebuilds a site's events from a history, including expired and imported ones but not removed ones. The history can be another site's, and is copied too. Events that the site already has are kept, as they're probably newer. Tests check that a wiped site gives identical pages and subscriptions afterwards.
 - **Append-only:** database triggers reject updates and deletes, so a bug can't rewrite history. An administrator could still remove the triggers on purpose.
 - **No change is lost if D1 is down.** The Durable Object saves each change to an outbox along with the live data, and clears it once D1 confirms. Each change has a unique ID, so retrying can't duplicate it.
 - **Private:** the website has no route to it. Administrators can query it in the Cloudflare dashboard, and coding agents with a read-only API token.
@@ -226,7 +228,8 @@ One typed config file, `src/config.ts`, lists every region, its feeds, colours, 
 
 A filter is a function that takes an event and returns whether to show it. `src/config.ts` defines what it can check. Filters belong to a feed within a region, so the same feed can be filtered differently on two pages.
 
-- **No filters are needed yet.** They must be easy to add: likely uses are hiding events in other cities or countries, or that aren't Contact Improvisation.
+- **Unfinished copies are hidden.** When an organiser duplicates a Bookwhen event, the copy is in the feed until they rename it, dated about now and called "Copy of: …" or "Copy 2 of: …". We don't show them or put them in subscriptions, but we do keep them in the history.
+- **No other filters are needed yet.** They must be easy to add: likely uses are hiding events in other cities or countries, or that aren't Contact Improvisation.
 - **Events are stored unfiltered,** so changing a filter also applies to history.
 - **The rest of UK feed appears only on the London calendar.** It isn't maintained enough for its own page yet.
 - **Feed URLs are secrets.** Never log or display them.
@@ -280,7 +283,7 @@ When adding a test for something important, break the code on purpose to check t
 
 1. Build it with tests, using sample feeds.
 2. Deploy to staging, and compare every page and subscription URL with the live site.
-3. Import past events from the merged London calendar, which has the only known copy of about 750, using `scripts/import-past-events.ts`. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on 26 December 2026 matched 747, and couldn't match 3.
+3. Copy staging's history to production, using `scripts/restore-history.ts`. Staging has been archiving since 26 December 2026, so it might have events that have since expired. Then import past events from the merged London & UK calendar, which has the only known copy of nearly 700, using `scripts/import-past-events.ts`. It uses the Bookwhen link in each to find the right feed and original ID. A trial run on the calendars of 26 December 2026 found 688 to import, and 3 that it couldn't match. It leaves out [unfinished copies](#regions-feeds-and-filters), which the Apps Script never removed.
 4. Set up alert emails. **Remind John to add and verify his email address.**
 5. Check staging's logs for `exceededCpu`, which means that Cloudflare stopped something for using too much CPU time. Then send some live traffic to the Worker using a temporary route, then move the domain. Removing the route returns traffic to Pages.
 6. Leave the old site ready to switch back to for a couple of weeks. In the first week, look for `exceededCpu` in the Worker's logs.

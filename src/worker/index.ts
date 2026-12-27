@@ -11,11 +11,13 @@ import {
   type RegionName,
 } from "../config.ts";
 import type { Env } from "./env.ts";
-import type { CalendarStore } from "./store.ts";
+import { changes, type HistoryRow } from "./history.ts";
+import { FETCH_TIMEOUT, type CalendarStore } from "./store.ts";
 
 export { CalendarStore } from "./store.ts";
 
-const MINUTE = 60 * 1000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 
 type Store = DurableObjectStub<CalendarStore>;
 
@@ -34,7 +36,9 @@ export default {
   async fetch(request, env, ctx) {
     const { pathname, searchParams } = new URL(request.url);
 
-    if (pathname === "/import") return importPast(request, env);
+    if (pathname === "/import" || pathname === "/restore") {
+      return addEvents(request, pathname, env);
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405 });
     }
@@ -75,7 +79,7 @@ function notFound(): Response {
 /**
  * Events for a region's page. The page asks twice: first for whatever we have,
  * which is immediate, then with ?refresh=<version>, which refreshes any feed
- * older than a minute before replying.
+ * older than 10 seconds before replying.
  */
 async function regionEvents(
   request: Request,
@@ -88,7 +92,7 @@ async function regionEvents(
   if (known !== null) {
     const names = regionConfig[region].feeds.map(({ feed }) => feed);
     const update = () => {
-      const refreshing = refresh(env, names, locationOf(request), MINUTE);
+      const refreshing = refresh(env, names, locationOf(request), 10 * SECOND);
       // Finish even if the visitor leaves, or their attempt is wasted.
       ctx.waitUntil(refreshing);
       return refreshing;
@@ -178,7 +182,7 @@ async function refresh(
   maxAge: number,
   limit?: number,
 ): Promise<void> {
-  const chosen = await getStore(env).chooseFeeds(
+  const { chosen, startedAt } = await getStore(env).chooseFeeds(
     candidates,
     location,
     maxAge,
@@ -186,10 +190,12 @@ async function refresh(
   );
   await Promise.all(
     chosen.map(async (feed) => {
-      const saved = await refreshFeed(env, feed, location).catch((error) => {
-        console.error("Couldn't save feed", feed, error);
-        return false;
-      });
+      const saved = await refreshFeed(env, feed, location, startedAt).catch(
+        (error) => {
+          console.error("Couldn't save feed", feed, error);
+          return false;
+        },
+      );
       if (!saved) {
         await getStore(env)
           .fetchFailed(feed, location)
@@ -208,6 +214,7 @@ async function refreshFeed(
   env: Env,
   feed: FeedName,
   location: string,
+  startedAt: number,
 ): Promise<boolean> {
   // Never log the address, or an error that might include it.
   const url = env[feeds[feed].secret];
@@ -218,7 +225,7 @@ async function refreshFeed(
   const response = await fetch(url, {
     // Unzipping would use some of our limited CPU time.
     headers: { "Accept-Encoding": "identity" },
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT),
     cache: "no-store",
   }).catch(() => undefined);
   if (!response?.ok || !response.body) {
@@ -231,32 +238,58 @@ async function refreshFeed(
     await response?.body?.cancel();
     return false;
   }
-  return getStore(env).save(feed, response.body, location);
+  return getStore(env).save(feed, response.body, location, startedAt);
 }
 
-/** Adds past events. See scripts/import-past-events.ts. */
-async function importPast(request: Request, env: Env): Promise<Response> {
+/**
+ * Adds events from elsewhere. See scripts/import-past-events.ts and
+ * scripts/restore-history.ts.
+ */
+async function addEvents(
+  request: Request,
+  pathname: "/import" | "/restore",
+  env: Env,
+): Promise<Response> {
   const expected = env.IMPORT_TOKEN && `Bearer ${env.IMPORT_TOKEN}`;
   const actual = request.headers.get("Authorization") ?? "";
   if (request.method !== "POST" || !expected || !sameText(actual, expected)) {
     return notFound();
   }
   const rows: unknown = await request.json();
-  const isRow = (
-    row: unknown,
-  ): row is { feed: FeedName; uid: string; ics: string } =>
-    typeof row === "object" &&
-    row !== null &&
-    "feed" in row &&
-    feedNames.includes(row.feed as FeedName) &&
-    "uid" in row &&
-    typeof row.uid === "string" &&
-    "ics" in row &&
-    typeof row.ics === "string";
-  if (!Array.isArray(rows) || rows.length > 20 || !rows.every(isRow)) {
-    return new Response("Invalid events", { status: 400 });
+  if (Array.isArray(rows)) {
+    if (pathname === "/import" && rows.every(isPastEvent)) {
+      return Response.json({ added: await getStore(env).importPast(rows) });
+    }
+    if (pathname === "/restore" && rows.every(isHistoryRow)) {
+      return Response.json({ restored: await getStore(env).restore(rows) });
+    }
   }
-  return Response.json({ added: await getStore(env).importPast(rows) });
+  return new Response("Invalid events", { status: 400 });
+}
+
+type Fields = Record<string, unknown>;
+
+function isEvent(
+  row: unknown,
+): row is Fields & { feed: FeedName; uid: string } {
+  const { feed, uid } = (row ?? {}) as Fields;
+  return feedNames.includes(feed as FeedName) && typeof uid === "string";
+}
+
+function isPastEvent(
+  row: unknown,
+): row is { feed: FeedName; uid: string; ics: string } {
+  return isEvent(row) && typeof row.ics === "string";
+}
+
+function isHistoryRow(row: unknown): row is HistoryRow {
+  return (
+    isEvent(row) &&
+    typeof row.id === "string" &&
+    !Number.isNaN(Date.parse(String(row.at))) &&
+    (changes as readonly unknown[]).includes(row.change) &&
+    (row.ics === null || typeof row.ics === "string")
+  );
 }
 
 /** Takes the same time wherever the difference is, so it can't be guessed. */

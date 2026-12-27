@@ -32,7 +32,14 @@ const schema = [
  * - `expired` means that the feed dropped it for being old, so we still show it.
  * - `imported` is a past event from before this history began.
  */
-export type Change = "added" | "changed" | "removed" | "expired" | "imported";
+export const changes = [
+  "added",
+  "changed",
+  "removed",
+  "expired",
+  "imported",
+] as const;
+export type Change = (typeof changes)[number];
 
 export type HistoryRow = {
   id: string;

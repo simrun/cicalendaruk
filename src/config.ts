@@ -97,6 +97,16 @@ export interface CalendarEvent {
 /** Returns true for events to show. Changes also apply to past events. */
 export type Filter = (event: CalendarEvent) => boolean;
 
+/**
+ * When an organiser duplicates a Bookwhen event, the copy is in their feed until
+ * they rename it, dated about now. We store these, but never show them.
+ */
+export function isUnfinishedCopy(feed: FeedName, title: string): boolean {
+  return (
+    feeds[feed].source === "bookwhen" && /^\s*copy( \d+)? of\b/i.test(title)
+  );
+}
+
 export interface RegionFeed {
   feed: FeedName;
   filter?: Filter;

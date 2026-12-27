@@ -85,17 +85,43 @@ test("pages only get the events again if they changed", async () => {
   assert.equal((await refresh()).feeds[0].events?.length, 2);
 });
 
-test("feeds are fetched at most once a minute", async () => {
+test("feeds are fetched at most every 10 seconds", async () => {
   await Promise.all(
     ["LHR", "MAN", "AMS"].map((l) => site.events("bristol", l)),
   );
   assert.deepEqual(site.feeds.requests, ["bristol-manual"]);
-  await site.advance(MINUTE - 1);
+  await site.advance(10_000 - 1);
   await site.events("bristol", "LHR");
   assert.equal(site.feeds.requests.length, 1);
   await site.advance(1);
   await site.events("bristol", "LHR");
   assert.equal(site.feeds.requests.length, 2);
+});
+
+test("a copy only counts as including edits made before its fetch", async () => {
+  const started = new Date(site.now).toISOString();
+  site.feeds.delay = 300;
+  const refreshed = site.events("bristol", "LHR");
+  await waitFor(() => site.feeds.requests.length === 1);
+  await site.advance(3000);
+  const { now, feeds } = await refreshed;
+  assert.equal(feeds[0].checked, started);
+  assert.equal(now, new Date(site.now).toISOString());
+});
+
+test("a slow fetch doesn't undo a more recent one", async () => {
+  site.feeds.events.set("bristol-manual", [jam]);
+  const { chosen, startedAt } = await (
+    await site.store()
+  ).chooseFeeds(["bristol-manual"], "LHR", 0);
+  assert.deepEqual(chosen, ["bristol-manual"]);
+  const old = new Response(site.feeds.text("bristol-manual")).body!;
+
+  site.feeds.events.set("bristol-manual", [jam, intensive]);
+  await site.advance(15_000);
+  assert.equal((await site.shown("bristol", "MAN")).length, 2);
+  await (await site.store()).save("bristol-manual", old, "LHR", startedAt);
+  assert.equal((await site.shown("bristol")).length, 2);
 });
 
 test("a visitor waits for someone else's refresh", async () => {
