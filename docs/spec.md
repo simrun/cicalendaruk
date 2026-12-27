@@ -329,6 +329,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - _Undo:_ turn both settings back on.
 7. **Merge the rewrite into `main`,** once John says so. This deploys the Worker, but only at its `workers.dev` address. First, remove the notes in `README.md` and `AGENTS.md` about the rewrite not being live, and update [Current state](#current-state).
    - Claude: check that the build passed, that the log has no "Missing secret", and that every page, subscription and `/feeds` address matches staging.
+   - Claude: Dependabot may open pull requests within minutes. Check that its first branch doesn't get a preview. If it does, close them and turn Dependabot off until that's fixed.
    - _Undo:_ revert the merge on `main`, then undo step 6.
 8. **Fill in the history.** John adds a new `ADMIN_TOKEN` to `cicalendaruk-production`. Then someone who knows it runs these on its `workers.dev` address. John deletes `ADMIN_TOKEN` afterwards.
    - `scripts/restore-history.ts`, with staging's database. Staging has been archiving since 26 December 2026, so it might have events that have since expired. It also brings what step 2 imported.
@@ -348,7 +349,6 @@ How to move from the old site to this one. Do these in order, and delete this se
 11. **Move the weekly backup to production.** John changes `SITE` to `production` and `BRANCH` to `main` in the private repo's workflow, runs it, and checks that it adds a `production` folder. From then on, it also checks that dependency updates run, so do step 12 on the same day. _Undo:_ change them back.
 12. **Check dependency updates,** which GitHub only starts once they're on `main`.
     - John: under **Settings > Secrets and variables > Actions > Variables**, set `MAINTAINERS` to a list like `@one @two`. Under **Settings > Advanced Security**, turn on Dependabot alerts and security updates.
-    - Claude: check that Dependabot's first branch doesn't get a preview. If it does, close its pull requests and turn off Dependabot until that's fixed.
     - Claude: run the "Merge dependency updates" workflow by hand, and check that it finds nothing to do or merges something suitable. Check that Dependabot opens grouped pull requests within a week, that one merges and deploys by itself, and that a failing one emails the maintainers.
     - _Undo:_ disable the workflow under **Actions**.
 
