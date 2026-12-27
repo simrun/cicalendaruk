@@ -193,7 +193,7 @@ These rules only apply to Bookwhen, and are in `src/worker/bookwhen.ts`.
 
 When an organiser duplicates an event, the copy keeps the old start until they change it. They often copy events from months ago, which mustn't be kept as if they had really happened. The Apps Script did that: some Mondays in early 2025 had 13 copies of the same jam.
 
-An event's ID ends with its start, so changing the start looks like one event vanishing and another being added. The rest of the ID stays the same, but every date in a series shares it. All 1,098 events that we checked, from the feeds and staging's history, had IDs like this.
+An event's ID ends with its start, so changing the start looks like one event vanishing and another being added. The rest of the ID stays the same, but every date in a series shares it. Every Bookwhen event in the feeds and in staging's history had an ID like this on 27 December 2026.
 
 - **An event is late if it was added after it started.** That means that an earlier copy of the feed, from after the start, didn't have it. So events in a feed's first copy are never late, an outage doesn't make any late, and nor are imported ones.
 - **An event moved if** it vanishes, and the same refresh adds one with the same ID but another start. The new version is only late if the old one was and the new start has passed. Otherwise a corrected event could look like a copy.
