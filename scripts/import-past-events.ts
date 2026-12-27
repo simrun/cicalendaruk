@@ -1,9 +1,11 @@
-// Imports past events that only the merged London calendar still has. It only
-// says what it would do, unless you add --import.
+// Imports past events that only the merged London calendar still has. It also
+// removes any leftover copies that it imported before it knew how to recognise
+// them. It only says what it would do, unless you add --import.
 //
 //   node scripts/import-past-events.ts https://site.example [--import]
 //
-// Needs the ICS_URL_* variables. To import, it also needs ADMIN_TOKEN, with
+// Needs the ICS_URL_* variables. ICS_URL_LONDON must be the London-only calendar,
+// since the one that includes the rest of the UK starts 2 weeks later. To import, it also needs ADMIN_TOKEN, with
 // the same value as the Worker's ADMIN_TOKEN secret. Delete that afterwards.
 // It's safe to run again, since the site skips events it already has.
 import { feedNames, feeds, type FeedName } from "../src/config.ts";
@@ -34,10 +36,23 @@ for (const feed of feedNames)
   current[feed] = await download(feeds[feed].secret);
 const merged = await download("ICS_URL_LONDON");
 
-const { events, unmatched } = planImport(merged, current, Date.now());
+const { events, leftovers, unmatched } = planImport(
+  merged,
+  current,
+  Date.now(),
+);
 console.log(`Found ${events.length} past events to import:`);
 for (const [feed, group] of Map.groupBy(events, (event) => event.feed)) {
   console.log(`  ${feed}: ${group.length}`);
+}
+console.log(
+  `Leaving out ${leftovers.length} leftover copies, and removing any that were imported before:`,
+);
+for (const { feed, ics } of leftovers) {
+  const [start, title] = [/^DTSTART.*:(.*)$/m, /^SUMMARY.*?:(.*)$/m].map(
+    (pattern) => pattern.exec(ics)?.[1].trim(),
+  );
+  console.log(`  ${feed}: ${start} ${title}`);
 }
 if (unmatched.length) {
   console.log(`Couldn't tell which feed these ${unmatched.length} came from:`);
@@ -53,4 +68,19 @@ if (option === "--import") {
     ).added;
   }
   console.log(`Added ${added}. The rest were already there.`);
+
+  let removed = 0;
+  for (let i = 0; i < leftovers.length; i += 10) {
+    const batch = leftovers
+      .slice(i, i + 10)
+      .map(({ feed, uid }) => ({ feed, uid }));
+    removed += (
+      await postToAdmin<{ removed: number }>(
+        site,
+        "/admin/remove-imported",
+        batch,
+      )
+    ).removed;
+  }
+  console.log(`Removed ${removed} leftover copies.`);
 }

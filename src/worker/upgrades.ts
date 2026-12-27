@@ -89,4 +89,11 @@ export const upgrades: string[] = [
   ALTER TABLE feeds ADD shown_at INTEGER;
   UPDATE feeds SET shown_at = checked_at;
   `,
+  `
+  -- For telling whether an event was added to its feed after it happened. An
+  -- event's is null if it might have been there before we first looked, or was
+  -- imported. A feed's is null if we don't know.
+  ALTER TABLE feeds ADD first_loaded_at INTEGER;
+  ALTER TABLE events ADD first_seen_at INTEGER;
+  `,
 ];

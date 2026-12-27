@@ -257,13 +257,17 @@ async function admin(
     const problem = await getStore(env).sendTestEmail();
     return Response.json({ sent: problem === null, problem });
   }
-  if (pathname !== "/admin/import" && pathname !== "/admin/restore") {
-    return notFound();
-  }
+  const paths = ["/admin/import", "/admin/remove-imported", "/admin/restore"];
+  if (!paths.includes(pathname)) return notFound();
   const rows: unknown = await request.json();
   if (Array.isArray(rows)) {
     if (pathname === "/admin/import" && rows.every(isPastEvent)) {
       return Response.json({ added: await getStore(env).importPast(rows) });
+    }
+    if (pathname === "/admin/remove-imported" && rows.every(isEvent)) {
+      return Response.json({
+        removed: await getStore(env).removeImported(rows),
+      });
     }
     if (pathname === "/admin/restore" && rows.every(isHistoryRow)) {
       return Response.json({ restored: await getStore(env).restore(rows) });

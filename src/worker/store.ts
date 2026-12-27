@@ -80,6 +80,8 @@ type FeedRow = {
   shown_at: number | null;
   attempted_at: number;
   created_at: number;
+  /** When we first got a complete copy, here or on a site we restored from. */
+  first_loaded_at: number | null;
   empty_since: number | null;
   /** 1 while saving changes, so that nobody sees half of them. */
   saving: number;
@@ -395,8 +397,12 @@ export class CalendarStore extends DurableObject<Env> {
     const expired: string[] = [];
     let removed: string[] = [];
     for (const uid of missing) {
-      const isOld = this.#lastStart(feed, uid) < now - EXPIRES_AFTER;
-      if (feeds[feed].source === "bookwhen" && isOld) expired.push(uid);
+      const lastStart = this.#lastStart(feed, uid);
+      const isOld = lastStart < now - EXPIRES_AFTER;
+      const canExpire =
+        feeds[feed].source === "bookwhen" &&
+        !this.#wasAddedAfter(lastStart, feed, uid);
+      if (canExpire && isOld) expired.push(uid);
       else removed.push(uid);
     }
 
@@ -442,9 +448,12 @@ export class CalendarStore extends DurableObject<Env> {
     }
     this.ctx.storage.transactionSync(() => {
       this.#sql.exec(
-        `UPDATE feeds SET checked_at = ?, empty_since = ?, saving = 0,
-          time_zones = ? WHERE name = ?`,
+        `UPDATE feeds SET checked_at = ?, first_loaded_at = ?, empty_since = ?,
+          saving = 0, time_zones = ? WHERE name = ?`,
         startedAt,
+        previous.checked_at === null
+          ? Math.min(previous.first_loaded_at ?? Infinity, now)
+          : previous.first_loaded_at,
         emptySince,
         // Keep old ones, for events that we still have but the feed doesn't.
         JSON.stringify({ ...JSON.parse(previous.time_zones), ...timeZones }),
@@ -502,6 +511,7 @@ export class CalendarStore extends DurableObject<Env> {
         ics!,
         now,
         change === "imported" ? "past" : "live",
+        change === "imported" ? null : now,
       );
     }
     this.#addToOutbox({
@@ -520,10 +530,12 @@ export class CalendarStore extends DurableObject<Env> {
     ics: string,
     changedAt: number,
     state: State,
+    /** Only used if we don't have it yet. */
+    firstSeenAt: number | null,
   ): void {
     this.#sql.exec(
-      `INSERT INTO events (feed, uid, ics, changed_at, state)
-        VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO events (feed, uid, ics, changed_at, state, first_seen_at)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT DO UPDATE SET ics = excluded.ics,
           changed_at = excluded.changed_at, state = excluded.state`,
       feed,
@@ -531,6 +543,7 @@ export class CalendarStore extends DurableObject<Env> {
       ics,
       changedAt,
       state,
+      firstSeenAt,
     );
     this.#sql.exec(
       "INSERT OR IGNORE INTO todo_events (feed, uid) VALUES (?, ?)",
@@ -550,6 +563,29 @@ export class CalendarStore extends DurableObject<Env> {
       uid,
       change,
       ics,
+    );
+  }
+
+  /**
+   * Whether an event was only added to its feed after `lastStart`. When an
+   * organiser duplicates an old event, the copy has the old date until they
+   * change it, which can also change its ID. If that copy then vanishes, it
+   * didn't expire.
+   */
+  #wasAddedAfter(lastStart: number, feed: FeedName, uid: string): boolean {
+    const { first_seen_at } = this.#sql
+      .exec<{ first_seen_at: number | null }>(
+        "SELECT first_seen_at FROM events WHERE feed = ? AND uid = ?",
+        feed,
+        uid,
+      )
+      .one();
+    // We can't know when the events in a feed's first copy were added.
+    const firstLoad = this.#feed(feed).first_loaded_at ?? 0;
+    return (
+      first_seen_at !== null &&
+      first_seen_at > firstLoad &&
+      first_seen_at > lastStart
     );
   }
 
@@ -604,6 +640,28 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   /**
+   * Removes events that were imported by mistake. Leaves any that came from
+   * their feed. Returns how many it removed.
+   */
+  removeImported(events: { feed: FeedName; uid: string }[]): Promise<number> {
+    return this.#oneAtATime(async () => {
+      const groups = groupByEvent(await this.#ownHistory(events));
+      let removed = 0;
+      this.ctx.storage.transactionSync(() => {
+        for (const group of groups) {
+          const { feed, uid, change } = group.at(-1)!;
+          if (change !== "imported") continue;
+          this.#apply(feed as FeedName, uid, "removed", null, this.now());
+          this.#queueOutputs(feed as FeedName, ["past"]);
+          removed++;
+        }
+      });
+      await this.#work();
+      return removed;
+    });
+  }
+
+  /**
    * Restores events from a history, which can be another site's. Include every
    * row about each event. If we already have an event, ours is probably newer,
    * so it stays. Returns how many it restored.
@@ -613,7 +671,9 @@ export class CalendarStore extends DurableObject<Env> {
   restore(rows: HistoryRow[]): Promise<number> {
     return this.#oneAtATime(async () => {
       // Organisers might have changed or removed some of them since then.
-      const ours = await this.#ownHistory(rows);
+      const ours = await this.#ownHistory(
+        groupByEvent(rows).map(([{ feed, uid }]) => ({ feed, uid })),
+      );
       const known = new Set(ours.map(({ id }) => id));
       const newRows = rows.filter(({ id }) => !known.has(id));
 
@@ -630,8 +690,9 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   /** Our own history of the events in these rows, saved or not. */
-  async #ownHistory(rows: HistoryRow[]): Promise<HistoryRow[]> {
-    const events = groupByEvent(rows).map(([{ feed, uid }]) => ({ feed, uid }));
+  async #ownHistory(
+    events: { feed: string; uid: string }[],
+  ): Promise<HistoryRow[]> {
     const waiting = events.flatMap(({ feed, uid }) =>
       this.#sql
         .exec<HistoryRow>(
@@ -649,6 +710,7 @@ export class CalendarStore extends DurableObject<Env> {
 
   #restoreEvent(rows: HistoryRow[]): boolean {
     const last = rows.at(-1)!;
+    this.#restoreFirstSeen(rows);
     // Find when it last changed. Two sites can both have recorded the same
     // text, so use the first. Rows about removing or expiring have no text, and
     // nor do any that were erased for being personal.
@@ -680,9 +742,31 @@ export class CalendarStore extends DurableObject<Env> {
       source.ics!,
       changedAt,
       ours?.state ?? (isPast ? "past" : "live"),
+      firstSeen(rows),
     );
     this.#queueOutputs(feed, ["past", "live"]);
     return !ours;
+  }
+
+  /** For an event and feed that we might already have. */
+  #restoreFirstSeen(rows: HistoryRow[]): void {
+    const { feed, uid } = rows[0];
+    this.#sql.exec(
+      "UPDATE events SET first_seen_at = ? WHERE feed = ? AND uid = ?",
+      firstSeen(rows),
+      feed,
+      uid,
+    );
+    // Every event in a feed's first copy has the same time, which is the
+    // earliest.
+    const added = rows.find(({ change }) => change === "added");
+    if (!added) return;
+    this.#sql.exec(
+      `UPDATE feeds SET first_loaded_at = min(coalesce(first_loaded_at, ?1), ?1)
+        WHERE name = ?2`,
+      Date.parse(added.at),
+      feed,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1109,6 +1193,18 @@ export class CalendarStore extends DurableObject<Env> {
   #setMeta(key: string, value: string): void {
     this.#sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", key, value);
   }
+}
+
+/**
+ * When an event was first seen, not counting before it was last removed. Null if
+ * it was imported.
+ */
+function firstSeen(rows: HistoryRow[]): number | null {
+  const removedAt = rows
+    .slice(0, -1)
+    .findLastIndex(({ change }) => change === "removed");
+  const { change, at } = rows[removedAt + 1];
+  return change === "imported" ? null : Date.parse(at);
 }
 
 /** Sending bytes saves the Worker from having to encode them. */

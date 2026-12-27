@@ -28,7 +28,8 @@ const schema = [
 
 /**
  * - `added` includes events that come back after being removed.
- * - `removed` means that the organiser removed it, so we hide it.
+ * - `removed` means that the organiser removed it, or that we imported it by
+ *   mistake, so we hide it.
  * - `expired` means that the feed dropped it for being old, so we still show it.
  * - `imported` is a past event from before this history began.
  */

@@ -291,7 +291,11 @@ test("existing steps for upgrading the database haven't changed", () => {
   // Tests start with an empty database, so wouldn't notice that a deployed one
   // is missing a change. If this fails, undo your edit and add a new step. Only
   // add to this list, never change what's in it.
-  assert.deepEqual(hashes, ["b499ccd980c5c8e1", "4f53c14c5c4346f0"]);
+  assert.deepEqual(hashes, [
+    "b499ccd980c5c8e1",
+    "4f53c14c5c4346f0",
+    "3a0f305bbae658aa",
+  ]);
 });
 
 test("restarting doesn't repeat upgrades or lose anything", async () => {
@@ -309,6 +313,8 @@ test("a database from before shown_at is upgraded", async () => {
   site.feeds.events.set("bristol-manual", many(3));
   const before = await site.events("bristol", "LHR");
   await site.query("ALTER TABLE feeds DROP COLUMN shown_at");
+  await site.query("ALTER TABLE feeds DROP COLUMN first_loaded_at");
+  await site.query("ALTER TABLE events DROP COLUMN first_seen_at");
   await site.query("UPDATE meta SET value = '1' WHERE key = 'upgrades'");
   await site.restart();
   assert.deepEqual(await site.events("bristol"), before);

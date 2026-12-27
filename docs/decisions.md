@@ -322,15 +322,13 @@ GitHub could turn that workflow off after 60 quiet days, so the private backup r
 
 Workers Builds replaces the Worker's name in the settings, so a wrong deploy command could give production staging's database. A check that runs with every deployment catches that whichever command is used. Staging's settings are the default, so that leaving out an option isn't dangerous.
 
-## 51. Launch using routes, then custom domains
+## 51. Launch by moving the domain in one step
 
-27 December 2026 · Claude, for John · not yet reviewed
+27 December 2026 · John
 
-A route can cover a few addresses at first, and removing it returns visitors to the old site without waiting for DNS. A custom domain can do neither, but it's needed once the Pages project has gone.
+Claude suggested sending traffic to the Worker using routes first, then moving the domain two weeks later. Moving it straight away is less work, and few people use the site over Christmas. `www.cicalendar.uk` goes first, as a rehearsal.
 
-The rewrite has to be on `main` before launch, because that's what production deploys. So Pages stops building `main` first. We're turning off its deployments rather than changing its production branch, as Cloudflare doesn't document what that does to the site that's already deployed.
-
-Cloudflare's migration guide, which the design session found, describes the same approach.
+The rewrite has to be on `main` before launch, because that's what production deploys. So Pages stops building `main` first. We're turning off its deployments rather than changing its production branch, as Cloudflare doesn't document what that does to the site that's already deployed. The old Pages project stays for two weeks, in case we need to go back.
 
 ## 52. Refresh when someone comes back to a page
 
@@ -355,3 +353,11 @@ Loading it month by month would add complexity for little gain. The design sessi
 27 December 2026 · John
 
 Emails come from `alerts.cicalendar.uk`, so that the rules for alerts don't cover the main domain. We might use that for a mailing list later.
+
+## 56. Don't keep copies of old events that organisers have since moved
+
+27 December 2026 · John found the problem; Claude proposed the rules · not yet reviewed
+
+Bookwhen events can be duplicated long after they happened, and those copies looked like events that had expired. So a Bookwhen event only expires if we first saw it before it started. We'd rather lose a rare event that was added late than show copies for ever.
+
+The importer leaves out similar copies that the Apps Script had saved. The history is append-only, so any that were already imported are recorded as removed.

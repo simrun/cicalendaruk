@@ -11,7 +11,7 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 As of 27 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
 - **Alert emails** are ready, but the subdomain and addresses aren't set up in Cloudflare.
-- **Past events** have been imported into staging. Production will get them from there.
+- **Past events** have been imported into staging, but that included 107 [leftover copies](#when-events-disappear) and missed 11 events from May 2024. Running the importer again fixes both. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** have a private repo, with one backup of staging made by hand. Its weekly workflow can't run until John adds its secrets.
 - **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
@@ -174,6 +174,7 @@ D1 can only be restored to points in the last 7 days on the free plan, and can't
 | What happened                                           | What we do                                                                                                                                       |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | A Bookwhen event vanishes over 30 days after it started | It expired. Keep showing it                                                                                                                      |
+| The same, but it was only added after it started        | It's probably a copy that the organiser has now moved. Hide it                                                                                   |
 | A Bookwhen event vanishes sooner                        | The organiser removed it. Hide it                                                                                                                |
 | A Google event vanishes, whatever its age               | The organiser removed it. Hide it. We've seen no age limit on Google's feeds: London's goes back to August 2024, just after the site was created |
 | A feed becomes completely empty                         | Probably a problem with the feed. Keep showing its events                                                                                        |
@@ -181,6 +182,14 @@ D1 can only be restored to points in the last 7 days on the free plan, and can't
 Hidden events stay in the history.
 
 **Why 30 days?** We can only guess why a Bookwhen event vanished. Bookwhen currently drops events after 3 calendar months, but it doesn't document that, and could change it. Organisers rarely delete an event a month after it happened, and showing one by mistake does less harm than losing history. We count from when the event's last date started, because we don't know whether Bookwhen counts from the start or the end **(unverified)**, and some last over two weeks.
+
+**Why check when it was added?** When an organiser duplicates an event on Bookwhen, the copy keeps the old date until they change it, and moving it probably changes its ID **(unverified)**. They often duplicate events from months ago, which would otherwise look as if they had expired, and be kept for ever. The Apps Script did that: some Mondays in early 2025 had 13 copies of the same jam.
+
+- We compare when we first saw an event with when its last date started. That time starts again if the event is removed and comes back.
+- We can't know when the events in a feed's first copy were added, so they can always expire. So can imported ones.
+- Restoring a history keeps these times, so production will know when staging first saw each event.
+- **The cost:** a genuine event that's only added after it happened disappears when Bookwhen drops it. It's still in the history.
+- **The importer uses a similar rule.** It leaves out an event if the Apps Script first saved it after it started, and had already saved another from the same feed within 3 hours of it. That matched 107 events, and all of them looked like copies. The importer also removes any of these that it added before it had this rule, but never touches events that came from a feed.
 
 The last rule doesn't count events that expired. If every event vanishes but others replace them, we trust the feed. If the feed is still empty after 7 days, hide its events: feeds can be empty for good reason, as London's Moving Stillness feed was in December 2026, and nobody should have to step in when an organiser cancels their only event.
 
@@ -302,7 +311,7 @@ When adding a test for something important, break the code on purpose to check t
 
 How to move from the old site to this one. Do these in order, and delete this section afterwards.
 
-**Claude** means a Claude session that can change Cloudflare, with John's approval for each change. Anything up to step 9 can be undone without visitors noticing. After that, removing the Worker's routes sends visitors back to the old site within about a minute.
+**Claude** means a Claude session that can change Cloudflare, with John's approval for each change. Anything before step 9 can be undone without visitors noticing. After that, the old site stays ready to go back to for two weeks.
 
 ### Prepare
 
@@ -311,8 +320,9 @@ How to move from the old site to this one. Do these in order, and delete this se
    - _Undo:_ remove the subdomain from Email Sending, and delete any DNS records it leaves under `alerts.cicalendar.uk`.
 2. **Try everything on staging.** Someone adds a long random `ADMIN_TOKEN` to `cicalendaruk-staging`, runs these, then deletes it. The first is still to do.
    - `scripts/send-test-alert.ts`, after step 1. Check that the email arrives.
-   - `scripts/import-past-events.ts`. This gets past events from the merged London & UK calendar, which has the only known copy of nearly 700. It uses the Bookwhen link in each to find the right feed and original ID. It leaves out [unfinished copies](#regions-feeds-and-filters), which the Apps Script never removed. **Done on 27 December 2026:** it added 688 events, which all reached the history. London & UK now has 1,030 entries, none with the same ID as another. Everything in the live subscription that staging leaves out is an unfinished copy, a stale duplicate, a test event, or no longer in the organiser's calendar.
-   - It needs the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses and merged subscription instead.
+   - `scripts/import-past-events.ts`. This gets past events from the merged London calendar, which has the only known copy of nearly 600. It uses the Bookwhen link in each to find the right feed and original ID. It leaves out [unfinished copies](#regions-feeds-and-filters), and other [leftover copies](#when-events-disappear), which the Apps Script never removed.
+   - **It has to be run again.** On 27 December 2026 it added 688 events, which all reached the history. But 107 were leftovers that it couldn't recognise yet, and it read the London & UK calendar, which starts 2 weeks later than the London one. A trial run on copies of the real calendars would now remove those 107 and add 11 events from May 2024, leaving 592.
+   - It needs the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses instead. `ICS_URL_LONDON` should be `https://cicalendar.uk/subscribe.ics?london=all`.
    - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.
 3. **Back up the history.** The private repo exists. John does the remaining steps in [its README](../backup-repo/README.md#setting-it-up): adding the secrets, changing the schedule so that John gets its emails, and running the workflow. _Undo:_ delete the repo.
 4. **Check staging.** Claude looks for `exceededCpu` in its logs, which means that Cloudflare stopped something for using too much CPU time, and compares every subscription and `/feeds` address with the live site. Someone with an iPhone subscribes to staging, to check that it works. John reviews the decisions marked "not yet reviewed".
@@ -342,12 +352,19 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Switch over
 
-9. **Send some traffic to the Worker.** Claude adds routes to `cicalendaruk-production`, one at a time. Cloudflare's [migration guide](https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/#migrate-a-live-custom-domain) recommends testing this way. The first is for addresses that the old site doesn't use, in case of surprises. _Undo:_ delete the route.
-   - `cicalendar.uk/events/*`. Check that `/events/bristol.json` works, and that the rest of the site is still the old one.
-   - `cicalendar.uk/feeds/*`. Check all 9 addresses, and that they're compressed. Leave it for a day, then look for errors and `exceededCpu` in the logs.
-10. **Send all traffic to the Worker,** once John says so. Claude adds `cicalendar.uk/*` and `www.cicalendar.uk/*`.
-    - Check every page, both subscribe buttons, all 6 subscriptions, and that Google Analytics counts a visit.
-    - _Undo:_ delete all the Worker's routes. Pages still has the old site.
+9. **Move `www.cicalendar.uk`,** as a rehearsal, because few people use it.
+   - Claude: note both `CNAME` records. Each should be proxied and point to `cicalendaruk.pages.dev`. Leave both domains in the Pages project, so that it's easy to go back.
+   - Claude: in `wrangler.jsonc`, add `"routes": [{ "pattern": "www.cicalendar.uk", "custom_domain": true }]` to production's settings, and push that to `main`. In Workers Builds, Wrangler replaces the existing DNS record without asking, so there should be little or no gap **(unverified)**. Don't use the dashboard for this: it needs the `CNAME` to be deleted first, which takes the site down until the custom domain is added.
+   - Check a page and a subscription on `www`, how long it was down for, and that `cicalendar.uk` still has the old site.
+   - _If the build fails_ because its token isn't allowed to do this, nothing has moved yet. Give the token permission in Cloudflare, then try again.
+   - _Undo:_ see below.
+10. **Move `cicalendar.uk`,** once John says so. Claude adds it to `routes` in the same way.
+    - Check every page, both subscribe buttons, all 6 subscriptions, all 9 `/feeds` addresses, that calendars are compressed, and that Google Analytics counts a visit.
+    - Look for errors and `exceededCpu` in the logs after an hour, and again after a day.
+    - _Undo:_ see below.
+
+**To go back to the old site,** for either domain: in Cloudflare, remove the custom domain from `cicalendaruk-production`, then straight away add its `CNAME` record as it was. Check that the Pages project still lists the domain as active, and add it again if not. Then take it out of `wrangler.jsonc`, or the next deployment moves it again. The site is down between the first two steps.
+
 11. **Move the weekly backup to production.** John changes `SITE` to `production` and `BRANCH` to `main` in the private repo's workflow, runs it, and checks that it adds a `production` folder. From then on, it also checks that dependency updates run, so do step 12 on the same day. _Undo:_ change them back.
 12. **Check dependency updates,** which GitHub only starts once they're on `main`.
     - John: under **Settings > Secrets and variables > Actions > Variables**, set `MAINTAINERS` to a list like `@one @two`. Under **Settings > Advanced Security**, turn on Dependabot alerts and security updates.
@@ -358,10 +375,7 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 13. **For the first week,** Claude looks for `exceededCpu` and errors in the logs, and compares the number of requests with the [free plan's limits](#free-plan-limits).
 14. **After two weeks, retire the old site,** once John says so. From here, going back means setting it up again.
-    - Claude: note the `CNAME` records of `www.cicalendar.uk` and `cicalendar.uk`. Then, for `www` first, add `{ "pattern": "www.cicalendar.uk", "custom_domain": true }` to production's `routes` in `wrangler.jsonc`, and push it to `main`. In Workers Builds, Wrangler replaces the existing DNS record without asking, so there should be little or no gap **(unverified)**. Deleting the `CNAME` first, as the dashboard needs, would take the site down until the custom domain is added.
-    - Claude: check `www`, then do the same for `cicalendar.uk`. Keep step 10's routes until both work, as they send visitors to the Worker whichever DNS record is there.
-    - Claude: remove both domains from the Pages project, and check that the DNS records are still the Worker's. Then delete the routes and check the site again. Finally, delete the Pages project and the `old-site` branch. Keep the Compression Rule.
-    - _Undo,_ until the Pages project is deleted: take the custom domains out of `wrangler.jsonc` and remove them from the Worker in Cloudflare. Then add them to the Pages project, and restore the `CNAME` records if that doesn't.
+    - Claude: remove both domains from the Pages project. Check that their DNS records still point to the Worker, and that both work. Then delete the Pages project and the `old-site` branch. Keep the Compression Rule.
     - John: turn off the Apps Script. **Never delete its Google calendars,** as people may still subscribe to them. _Undo:_ turn it back on.
 15. **Tidy the documents,** so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.
 

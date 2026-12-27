@@ -17,13 +17,19 @@ export interface ImportedEvent {
 
 type Property = [string, Record<string, string>, string, ...unknown[]];
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
-/**
- * Copies that an organiser had renamed, but not yet moved to the right date,
- * when the Apps Script saved them. They're on the wrong day of the week.
- */
-const leftovers = [
+interface Found {
+  feed: FeedName;
+  prefix: string;
+  page: string;
+  id: string;
+  event: Property[];
+}
+
+/** Other leftovers that isLeftover can't recognise. */
+const otherLeftovers = [
   "2025-08-09T06:00:00Z Monday Contact Improv Jam",
   "2025-10-28T08:00:00Z Monday CI Jam : Dress up jam",
 ];
@@ -35,6 +41,8 @@ const leftovers = [
  * Bookwhen page to the end of the description. That page's address contains
  * the original ID, so we can restore it and tell which feed it came from.
  *
+ * It leaves out leftovers, but lists them in case they were imported before.
+ *
  * @param merged The merged calendar.
  * @param current What each feed has now.
  */
@@ -42,7 +50,11 @@ export function planImport(
   merged: string,
   current: Partial<Record<FeedName, string>>,
   now: number,
-): { events: ImportedEvent[]; unmatched: string[] } {
+): {
+  events: ImportedEvent[];
+  leftovers: ImportedEvent[];
+  unmatched: string[];
+} {
   // Learn how each Bookwhen account's pages and IDs are written.
   const accounts = new Map<string, { feed: FeedName; prefix: string }>();
   const currentUids = new Set<string>();
@@ -62,13 +74,7 @@ export function planImport(
   }
 
   const unmatched: string[] = [];
-  const found: {
-    feed: FeedName;
-    prefix: string;
-    page: string;
-    id: string;
-    event: Property[];
-  }[] = [];
+  const found: Found[] = [];
   for (const ics of splitCalendar(merged).events.values()) {
     const [event, ...others] = parse(ics);
     const description = event.find(([name]) => name === "description");
@@ -88,7 +94,6 @@ export function planImport(
 
     const title = textOf(event, "summary");
     if (isUnfinishedCopy(account.feed, title)) continue;
-    if (leftovers.includes(describe(event))) continue;
     description![3] = String(description![3]).slice(0, link.index);
     found.push({ ...account, page: link[1], id: link[3], event });
   }
@@ -97,6 +102,7 @@ export function planImport(
   // the ID, so put it first.
   found.sort((a, b) => Number(isOnLinkedDate(b)) - Number(isOnLinkedDate(a)));
   const events = new Map<string, ImportedEvent>();
+  const leftovers = new Set<string>();
   for (const item of found) {
     const { feed, prefix, page, event } = item;
     let uid = prefix + item.id;
@@ -114,13 +120,43 @@ export function planImport(
     );
     properties.unshift(["uid", {}, "text", uid]);
     properties.push(["url", {}, "uri", page]);
+    if (isLeftover(item, found)) leftovers.add(uid);
     events.set(uid, {
       feed,
       uid,
       ics: new ICAL.Component(["vevent", properties, []]).toString() + "\r\n",
     });
   }
-  return { events: [...events.values()], unmatched };
+  const all = [...events.values()];
+  return {
+    events: all.filter(({ uid }) => !leftovers.has(uid)),
+    leftovers: all.filter(({ uid }) => leftovers.has(uid)),
+    unmatched,
+  };
+}
+
+/**
+ * When an organiser duplicates an event, the copy keeps the original's date
+ * until they change it. The Apps Script saved these copies and never removed
+ * them. So an event is a leftover if the script first saw it after it started,
+ * but saw another like it beforehand.
+ */
+function isLeftover({ feed, event }: Found, found: Found[]): boolean {
+  if (otherLeftovers.includes(describe(event))) return true;
+  return (
+    wasSavedLate(event) &&
+    found.some(
+      (other) =>
+        other.feed === feed &&
+        !wasSavedLate(other.event) &&
+        Math.abs(startOf(other.event) - startOf(event)) <= 3 * HOUR,
+    )
+  );
+}
+
+/** Whether the Apps Script first saw it after it started. */
+function wasSavedLate(event: Property[]): boolean {
+  return Date.parse(textOf(event, "created")) > startOf(event);
 }
 
 /** Bookwhen IDs end with when the event starts, such as 20260409100000. */
