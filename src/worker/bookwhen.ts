@@ -1,12 +1,7 @@
 /**
- * Works out what organisers did in Bookwhen, from the events that its feeds
- * contain.
- *
- * An event's ID ends with its start, such as "-ev-s2f8-20260926150000", so
- * changing the start makes it look as if one event vanished and another was
- * added. The part before that stays the same, but every date in a series shares
- * it. A duplicated event gets a new ID, with the same start as the original
- * until the organiser changes it.
+ * Works out which events organisers copied, moved or corrected in Bookwhen, from
+ * how its feeds change. For how Bookwhen behaves, the rules and the reasons for
+ * them, see "Copied and moved Bookwhen events" in docs/spec.md.
  */
 import { fromWall, LONDON } from "./time.ts";
 
@@ -34,6 +29,8 @@ export function parseId(
 export interface Comparison {
   /** Events that have left the feed, and whether they were late. */
   vanished: Map<string, { late: boolean }>;
+  /** When an event that vanished was due to finish. */
+  endOf: (uid: string) => number;
   /** IDs that we've never had, or that were removed. */
   added: string[];
   /** When the previous complete copy of the feed was from, if there was one. */
@@ -43,19 +40,16 @@ export interface Comparison {
 }
 
 /**
- * Finds events that are:
- *
- * - `late`: added after they started. We know that if an earlier copy of the
- *   feed, from after the start, didn't have them.
- * - `replaced`: old versions of events that the organiser moved, which we
- *   shouldn't keep, even if they're old enough to have expired.
+ * Finds events that are `late`, and those that moved. Old versions of events
+ * that moved are either `replaced`, or `reused` if they happened first.
  */
 export function compareCopies({
   vanished,
+  endOf,
   added,
   previousCopyAt,
   copyAt,
-}: Comparison): { late: Set<string>; replaced: Set<string> } {
+}: Comparison): Record<"late" | "replaced" | "reused", Set<string>> {
   const oldVersions = Map.groupBy(
     [...vanished].flatMap(([uid, { late }]) => {
       const id = parseId(uid);
@@ -65,31 +59,33 @@ export function compareCopies({
   );
   const late = new Set<string>();
   const replaced = new Set<string>();
+  const moved = new Set<string>();
   for (const uid of added) {
     const id = parseId(uid);
     if (!id) continue;
     const distance = (old: { start: number }) => Math.abs(old.start - id.start);
     const olds = oldVersions.get(id.series) ?? [];
-    if (!olds.length) {
-      if (previousCopyAt !== null && id.start <= previousCopyAt) late.add(uid);
-      continue;
-    }
     // Which date of a series moved where is a guess.
     const [nearest] = olds.toSorted((a, b) => distance(a) - distance(b));
-    // Otherwise, correcting an event's start could make it look like a copy.
-    if (nearest.late && id.start <= copyAt) late.add(uid);
+    // Being new isn't enough, as we might not have fetched the feed for a while.
+    const wasMissing = previousCopyAt !== null && id.start <= previousCopyAt;
+    if (wasMissing && (!nearest || nearest.late)) late.add(uid);
+
     for (const old of olds) {
-      // An old date of a series can expire just as others are added, so it
-      // might not have moved at all.
-      if (old.late || distance(old) <= CORRECTION) replaced.add(old.uid);
+      moved.add(old.uid);
+      const wasCorrected = distance(old) <= CORRECTION;
+      if (old.late || wasCorrected || endOf(old.uid) > copyAt) {
+        replaced.add(old.uid);
+      }
     }
   }
-  return { late, replaced };
+  const reused = new Set([...moved].filter((uid) => !replaced.has(uid)));
+  return { late, replaced, reused };
 }
 
 /**
- * Finds late events that are probably copies which the organiser hasn't moved
- * yet, because there's an original at about the same time.
+ * Finds late events that are probably copies, because there's an original at
+ * about the same time.
  *
  * @param originals Every other event in the feed, even if it has expired.
  */

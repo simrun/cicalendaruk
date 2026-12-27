@@ -1,4 +1,5 @@
-// What happens when organisers copy, move and correct events in Bookwhen.
+// What happens when organisers copy, move and correct events. For the rules, see
+// "Copied and moved Bookwhen events" in docs/spec.md.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -312,4 +313,116 @@ test("being stopped partway doesn't keep an event's old version", async () => {
   await site.stopAfter(0);
   await site.advance(15 * MINUTE);
   assert.equal((await show(...series("19:15"))).length, 25);
+});
+
+for (const [days, oldDay, newDay] of [
+  [6, "20270109", "20270320"],
+  [16, "20270109", "20270206"],
+] as const) {
+  test(`an event that's reused ${days} days later stays`, async () => {
+    // They copy what just happened, then change the original to a new event.
+    const happened = make("s1", "Workshop", oldDay);
+    await show(happened);
+    await goTo("2027-01-09T22:00:00");
+    await show(happened);
+    await site.advance(days * DAY);
+    const copy = make("s2", "Copy of: Workshop", oldDay);
+    const reused = make("s1", "Different workshop", newDay);
+    const shown = await show(reused, copy);
+    assert.equal(shown.length, 2);
+    assert.match(shown[0], /^2027-01-09T19:00 Workshop$/);
+    assert.match(shown[1], /19:00 Different workshop$/);
+
+    // It still counts as the original once the copy is renamed.
+    await site.advance(DAY);
+    const renamed = make("s2", "Next workshop", oldDay);
+    assert.deepEqual(await show(reused, renamed), shown);
+    await checkRestoring();
+    await site.advance(200 * DAY);
+    assert.deepEqual(await show(), shown);
+  });
+}
+
+for (const [when, now] of [
+  ["before it happens", "2027-01-10T18:00:00"],
+  ["while it's on", "2027-01-10T20:59:00"],
+]) {
+  test(`an event rescheduled ${when} only has its new date`, async () => {
+    const before = make("s1", "Class", "20270110");
+    await show(before);
+    await goTo(now);
+    await show(before);
+    await site.advance(MINUTE / 2);
+    const expected = ["2027-02-14T19:00 Class"];
+    assert.deepEqual(await show(make("s1", "Class", "20270214")), expected);
+    await checkRestoring();
+  });
+}
+
+for (const [when, copiedAt] of [
+  ["just started", "2027-01-10T19:10:00"],
+  ["about to start", "2027-01-10T18:50:00"],
+]) {
+  test(`a copy that's ${when} leaves nothing behind when moved`, async () => {
+    await show();
+    await goTo("2027-01-10T19:05:00");
+    if (when === "about to start") await goTo("2027-01-10T18:45:00");
+    await show();
+    await goTo(copiedAt);
+    const copy = make("s2", "Copy of: Jam", "20270110");
+    assert.deepEqual(await show(copy), []);
+    await site.advance(5 * MINUTE);
+    // Nothing else is on, so it looks real for as long as it's renamed.
+    const renamed = make("s2", "New jam", "20270110");
+    assert.deepEqual(await show(renamed), ["2027-01-10T19:00 New jam"]);
+    await site.advance(5 * MINUTE);
+    const moved = make("s2", "New jam", "20270214");
+    assert.deepEqual(await show(moved), ["2027-02-14T19:00 New jam"]);
+    await checkRestoring();
+  });
+}
+
+test("after an outage, only events we know were missing are late", async () => {
+  // Five weeks before the outage ends.
+  const old = make("s1", "Old jam", "20261220");
+  const known = make("s2", "Class", "20270120");
+  await show(old, known);
+  await goTo("2027-01-16T12:00:00");
+  await show(old, known);
+  site.feeds.fault = "error";
+  for (let day = 0; day < 7; day++) {
+    await site.advance(DAY);
+    await site.events("brighton", "LHR");
+  }
+  site.feeds.fault = undefined;
+  await site.advance(DAY);
+
+  const shortNotice = make("s3", "Short notice", "20270120");
+  const copy = make("s4", "Next jam", "20261220");
+  const expected = [
+    "2026-12-20T19:00 Old jam",
+    "2027-01-20T19:00 Class",
+    "2027-01-20T19:00 Short notice",
+  ];
+  const shown = async (...events: FakeEvent[]) =>
+    (await show(...events)).sort();
+  assert.deepEqual(await shown(old, known, shortNotice, copy), expected);
+  await checkRestoring();
+  await site.advance(100 * DAY);
+  assert.deepEqual(await shown(), expected);
+  await checkRestoring();
+});
+
+test("a new start that has passed isn't late if the old one wasn't", async () => {
+  const at = (time: string) => make("s1", "Class", "20270110", time);
+  const other = make("s2", "Other", "20270110", "18:00");
+  await show(at("18:00"), other);
+  await goTo("2027-01-10T18:45:00");
+  await show(at("18:00"), other);
+  await goTo("2027-01-10T19:00:00");
+  const expected = ["2027-01-10T18:00 Other", "2027-01-10T18:30 Class"];
+  assert.deepEqual(await show(at("18:30"), other), expected);
+  await checkRestoring();
+  await site.advance(100 * DAY);
+  assert.deepEqual(await show(), expected);
 });

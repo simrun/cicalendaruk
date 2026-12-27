@@ -356,12 +356,10 @@ Emails come from `alerts.cicalendar.uk`, so that the rules for alerts don't cove
 
 ## 56. Hide copies of old events until organisers move them
 
-27 December 2026 · John and the design session · John called these rules "reasonable at first glance", so not yet fully reviewed
+27 December 2026 · John and the design session · not yet fully reviewed
 
-Bookwhen events can be duplicated long after they happened, and those copies looked like events that had expired. The [spec](spec.md#copied-and-moved-events) has the rules for recognising them.
+Bookwhen events can be duplicated long after they happened, and those copies looked like events that had expired. The [spec](spec.md#copied-and-moved-bookwhen-events) has the rules, the reasons for them, and what we rejected.
 
-Claude's first version removed any event that was added after it started once Bookwhen dropped it. That would have lost genuine ones: correcting an event's start after it began changes its ID, so the corrected version looks new. Now a late event is only hidden if there's another that it could be a copy of.
+John called an earlier version "reasonable at first glance", asked for outages not to make events late, and asked for the rules to be documented. John hasn't confirmed the rule that keeps an event that was reused soon after it happened.
 
-Claude chose to record `added late` in the history, because whether an event was late depends on when we last fetched its feed, which the history doesn't otherwise say. This replaces the times that the first version stored.
-
-The importer leaves out similar copies that the Apps Script had saved. The history is append-only, so any that were already imported are recorded as removed.
+Claude chose to record `added late` in the history, and to go by when we notice a move if an outage hides when it happened.

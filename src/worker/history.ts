@@ -28,10 +28,11 @@ const schema = [
 
 /**
  * - `added` includes events that come back after being removed.
- * - `added late` means that it was added after it started. See bookwhen.ts.
+ * - `added late` is only for Bookwhen. See "Copied and moved Bookwhen events" in
+ *   docs/spec.md.
  * - `removed` means that the organiser removed it, or that we imported it by
  *   mistake, so we hide it.
- * - `expired` means that the feed dropped it for being old, so we still show it.
+ * - `expired` means that it left the feed after it happened, so we still show it.
  * - `imported` is a past event from before this history began.
  */
 export const changes = [

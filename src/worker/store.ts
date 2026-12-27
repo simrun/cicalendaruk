@@ -28,6 +28,7 @@ import {
   calendarHeader,
   isCompleteCalendar,
   processEvent,
+  type ProcessedEvent,
   splitCalendar,
 } from "./ics.ts";
 import { upgrades } from "./upgrades.ts";
@@ -44,8 +45,8 @@ export const FETCH_TIMEOUT = 10 * SECOND;
 /** How long to avoid using a location for a feed after it fails. */
 const BLOCKED_FOR = 15 * MINUTE;
 /**
- * If a Bookwhen event vanishes, treat it as expired if its last date started
- * longer ago than this, or as removed by the organiser if not. Bookwhen drops
+ * If a Bookwhen event vanishes without moving, treat it as expired if its last
+ * date started longer ago than this, or as removed by the organiser if not. Bookwhen drops
  * events after 3 months, but doesn't document that, so leave plenty of margin in
  * case it changes. Showing an event that was removed long after it happened
  * does less harm than losing part of our history.
@@ -408,6 +409,8 @@ export class CalendarStore extends DurableObject<Env> {
     if (feeds[feed].source === "bookwhen") {
       const comparison = compareCopies({
         vanished: missing,
+        endOf: (uid) =>
+          this.#process(feed, uid)?.event.end.valueOf() ?? Infinity,
         added: added.filter((uid) => !returned.has(uid)),
         previousCopyAt: previous.checked_at,
         copyAt: startedAt,
@@ -415,8 +418,10 @@ export class CalendarStore extends DurableObject<Env> {
       late = comparison.late;
       for (const uid of comparison.replaced) superseded.add(uid);
       for (const uid of missing.keys()) {
-        const isOld = this.#lastStart(feed, uid) < now - EXPIRES_AFTER;
-        if (isOld && !superseded.has(uid)) expired.push(uid);
+        const happened =
+          comparison.reused.has(uid) ||
+          this.#lastStart(feed, uid) < now - EXPIRES_AFTER;
+        if (happened && !superseded.has(uid)) expired.push(uid);
         else removed.push(uid);
       }
       // Copies don't expire. This has to be after deciding what's left.
@@ -625,21 +630,32 @@ export class CalendarStore extends DurableObject<Env> {
 
   /** When an event's last date starts, even if we haven't processed it yet. */
   #lastStart(feed: FeedName, uid: string): number {
-    const row = this.#sql
-      .exec<EventRow & { last_start: number | null; todo: number }>(
-        `SELECT *, EXISTS (SELECT 1 FROM todo_events AS todo
+    const { last_start, todo } = this.#sql
+      .exec<{ last_start: number | null; todo: number }>(
+        `SELECT last_start, EXISTS (SELECT 1 FROM todo_events AS todo
             WHERE todo.feed = events.feed AND todo.uid = events.uid) AS todo
           FROM events WHERE feed = ? AND uid = ?`,
         feed,
         uid,
       )
       .one();
-    if (row.last_start !== null && !row.todo) return row.last_start;
+    if (last_start !== null && !todo) return last_start;
+    return this.#process(feed, uid)?.lastStart ?? Infinity;
+  }
+
+  /** Returns undefined if it can't be read. */
+  #process(feed: FeedName, uid: string): ProcessedEvent | undefined {
+    const { ics, changed_at } = this.#sql
+      .exec<EventRow>(
+        "SELECT * FROM events WHERE feed = ? AND uid = ?",
+        feed,
+        uid,
+      )
+      .one();
     try {
-      return processEvent(row.ics, feed, row.changed_at, this.#horizon())
-        .lastStart;
+      return processEvent(ics, feed, changed_at, this.#horizon());
     } catch {
-      return Infinity;
+      return undefined;
     }
   }
 
