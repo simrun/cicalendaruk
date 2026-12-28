@@ -22,7 +22,24 @@ type Setting =
   | "preview";
 
 export class CalendarStore extends RealStore {
+  /** Since it last started, counted like Cloudflare's limit. */
+  #rowsWritten: () => number;
+
   constructor(ctx: DurableObjectState, env: Env) {
+    let rows = 0;
+    const { storage } = ctx;
+    const { sql } = storage;
+    const exec = sql.exec.bind(sql);
+    sql.exec = ((query: string, ...values: unknown[]) => {
+      const cursor = exec(query, ...values);
+      if (!query.includes("test_")) rows += cursor.rowsWritten;
+      return cursor;
+    }) as typeof sql.exec;
+    const setAlarm = storage.setAlarm.bind(storage);
+    storage.setAlarm = (time) => {
+      rows++;
+      return setAlarm(time);
+    };
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS test_settings (key TEXT PRIMARY KEY, value);
       CREATE TABLE IF NOT EXISTS test_emails (subject TEXT, body TEXT);
@@ -44,6 +61,7 @@ export class CalendarStore extends RealStore {
       HISTORY: isSet("no history") ? undefined : history,
       SITE: isSet("preview") ? "preview" : "staging",
     });
+    this.#rowsWritten = () => rows;
   }
 
   setting(key: Setting): number | undefined {
@@ -104,6 +122,10 @@ export class CalendarStore extends RealStore {
       .exec<{ subject: string }>("SELECT subject FROM test_emails")
       .toArray()
       .map(({ subject }) => subject);
+  }
+
+  rowsWritten(): number {
+    return this.#rowsWritten();
   }
 
   hasAlarm(): Promise<boolean> {

@@ -122,6 +122,7 @@ Large jobs, such as the first import, a new filter or a big change, mark events 
 - **Save changed events before processing them,** about 40 at a time, so a stopped run doesn't need another fetch.
 - **Keep serving the previous version of a feed until all of its changes are ready,** so nobody sees half of them.
 - **Process everything again after each deployment,** in case the code, filters or regions changed. Nobody has to remember to trigger it.
+- **Only write what's different.** Deployments are frequent, and Cloudflare counts changing a secret as one, but most don't affect any events. So this keeps one saved position instead of marking every event, and only writes an event or output if its result has changed. See the [limit on rows written](#free-plan-limits).
 - **Count batches, not time.** On Cloudflare the clock doesn't move while code is running, so the code can't measure its own CPU use.
 - **`await` storage between batches.** Writes with no `await` between them are saved as a single unit, so a stopped run could lose them all.
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
@@ -333,7 +334,7 @@ This can't report the site being completely down.
 - **Never return a partial calendar as a success.** Apps would treat missing events as deleted. With no stored copy at all, return a 5xx error.
 - **Output is stable:** the same events give the same file, so apps can skip downloading it if they support `ETag` **(unverified for Apple)**. Events need a `DTSTAMP`, so use the time the event last changed.
 - **Leave out a feed's own time zone definitions,** except for zones other than London, and send a complete one for London.
-- **Event IDs will change** for London when we stop using the Apps Script. Subscriptions are read-only copies, so we expect apps to swap the old events for the new **(unverified on iOS)**. Ask someone with an iPhone to subscribe to staging before and after. If it causes duplicates, map the roughly 140 current and future events to their old IDs.
+- **Event IDs will change** for London when we stop using the Apps Script. Subscriptions are read-only copies, so we expect apps to swap the old events for the new **(unverified on iOS)**. The evidence is that Apple's calendar mirrors the feed, so John decided that we don't need to test it first. If it causes duplicates, map the roughly 140 current and future events to their old IDs.
 - **Compression** comes from a Cloudflare rule, described in the [README](../README.md#cloudflare-settings).
 
 ### Single feeds for other websites
@@ -396,14 +397,24 @@ When adding a test for something important, break the code on purpose to check t
 
 ### Free plan limits
 
-| Resource                | Free limit            | Expected                                                    |
-| ----------------------- | --------------------- | ----------------------------------------------------------- |
-| Worker requests         | 100,000 a day         | under 10,000 a day                                          |
-| Durable Object requests | 100,000 a day         | a few thousand a day                                        |
-| Durable Object storage  | 5 GB                  | a few MB                                                    |
-| Durable Object rows     | 100,000 written a day | 4,709 to load everything, then few unless something changes |
-| D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it                    |
-| Bandwidth               | no charge             | was about 1 GB a day before compression                     |
+| Resource                | Free limit            | Expected                                                     |
+| ----------------------- | --------------------- | ------------------------------------------------------------ |
+| Worker requests         | 100,000 a day         | under 10,000 a day                                           |
+| Durable Object requests | 100,000 a day         | a few thousand a day                                         |
+| Durable Object storage  | 5 GB                  | a few MB                                                     |
+| Durable Object rows     | 100,000 written a day | about 1,300 a day, plus some for each deployment (see below) |
+| D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it                     |
+| Bandwidth               | no charge             | was about 1 GB a day before compression                      |
+
+**Everything in the Cloudflare account shares these limits,** including staging, previews and production. So a busy day on staging could affect the live site.
+
+**Rows written are the one to watch.** If we exceed that limit, [no Durable Object in the account works](https://developers.cloudflare.com/durable-objects/platform/pricing/) until midnight UTC, so the live site would show no events or subscriptions. On 27 December 2026, about 19 deployments and changes to secrets, and an import, wrote 67,029 rows. Each deployment wrote about 3,600, because it marked, updated and unmarked every event. Now:
+
+- **A deployment that doesn't affect any events** writes about one row for every 10 events, and one for each output.
+- **One that changes every event** writes about one row for each event as well.
+- **A quiet day** writes about 1,300, from 45–60 an hour on staging.
+
+Tests check upper limits for the first two, and for refreshing a feed that hasn't changed. Nothing warns us before we reach a limit.
 
 ## Launch checklist
 
@@ -422,7 +433,11 @@ How to move from the old site to this one. Do these in order, and delete this se
    - It needs `ADMIN_TOKEN`, the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses instead. `ICS_URL_LONDON` should be `https://cicalendar.uk/subscribe.ics?london=all`.
    - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.
 3. **Back up the history.** _Done on 27 December 2026._ The private repo's weekly workflow has run successfully. [Its README](../backup-repo/README.md) says how it works. _Undo:_ delete the repo.
-4. **Check staging.** Claude looks for `exceededCpu` in its logs, which means that Cloudflare stopped something for using too much CPU time, and compares every subscription and `/feeds` address with the live site. Someone with an iPhone subscribes to staging, to check that it works. John reviews the decisions marked "not yet reviewed".
+4. **Check staging.** _Done on 28 December 2026._
+   - Cloudflare had counted no errors for exceeding CPU or memory limits since staging began, over 1,216 Worker and about 3,800 Durable Object requests.
+   - All 6 subscriptions and 9 `/feeds` files match the live site, except for leftover copies, stale duplicates and extra history. No upcoming event is missing. Bristol's leaves out two series that have no dates.
+   - John reviews any [decisions](decisions.md) marked "not yet reviewed".
+   - _Optional:_ someone with an iPhone subscribes to staging. We expect it to work, as the evidence is that Apple's calendar mirrors the feed.
 
 ### Create production
 

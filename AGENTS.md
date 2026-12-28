@@ -27,6 +27,7 @@ Things that are easy to break:
 
 - **Keep heavy work out of the Worker.** The free plan gives it 10 ms of CPU time per request, and just reading several feeds as text used more than that. The Durable Object gets far more in practice.
 - **Durable Object work must be split into small steps,** with `#stepSaved()` between them. The free plan might limit each run to 10 ms of CPU time.
+- **Write as few Durable Object rows as possible.** Staging shares a daily limit with the live site, which stops working if we exceed it. Every deployment processes all events again, so that must only write what's different.
 - **To change a database, never edit the SQL that created it,** because existing databases won't run it again. Add a step to `src/worker/upgrades.ts`. The D1 history in `src/worker/history.ts` has no such steps yet, so it would need them.
 - **Never return some of a subscription's feeds without the others.** Apps would delete the missing events.
 - **Cloudflare's clock doesn't move while code is running,** so code can't time itself.

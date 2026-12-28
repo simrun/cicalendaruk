@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { upgrades } from "../src/worker/upgrades.ts";
 import { bookwhenEvent, event, weeklySeries } from "./fake-feeds.ts";
-import { jam, many, useSite } from "./helpers.ts";
+import { fillFeeds, jam, many, refreshAll, useSite } from "./helpers.ts";
 import { DAY, MINUTE } from "./site.ts";
 
 const site = useSite();
@@ -322,4 +322,94 @@ test("a database from before shown_at is upgraded", async () => {
   await site.advance(MINUTE);
   const { feeds } = await site.events("bristol", "LHR");
   assert.equal(feeds[0].checked, new Date(site.now).toISOString());
+});
+
+/** Acts as if new code was deployed. Returns how many rows that wrote. */
+async function redeploy(): Promise<number> {
+  await (await site.store()).forgetVersion();
+  await site.restart();
+  return (await site.store()).rowsWritten();
+}
+
+/** Everything that visitors can get, and the events behind it. */
+async function results() {
+  return {
+    events: await site.query(
+      "SELECT * FROM events ORDER BY feed, uid, state, json",
+    ),
+    outputs: await site.query(
+      "SELECT * FROM outputs ORDER BY region, feed, format, state, chunk",
+    ),
+  };
+}
+
+test("deployments don't use up the limit on rows written", async () => {
+  // Cloudflare allows 100,000 a day, shared by everything in the account. If we
+  // exceed it, the live site can't show any events until midnight UTC.
+  fillFeeds(site);
+  site.feeds.events.set("bristol-manual", many(1000));
+  await refreshAll(site);
+  await site.finishWork();
+  const before = await results();
+  assert.ok(before.events.length > 1000);
+
+  // Most deployments, and changes to secrets, don't affect any events.
+  const unchanged = await redeploy();
+  assert.ok(unchanged > 0 && unchanged < 300, `${unchanged} rows`);
+  assert.deepEqual(await results(), before);
+
+  // This is as if the old code gave different results for every event.
+  await site.query("UPDATE events SET json = '{}', last_start = 0");
+  await site.query("UPDATE outputs SET body = '{}', hash = 'old'");
+  const changed = await redeploy();
+  assert.ok(changed > 1000 && changed < 1500, `${changed} rows`);
+  assert.deepEqual(await results(), before);
+
+  // Nothing's left to do, so starting again is free.
+  await site.restart();
+  assert.ok((await (await site.store()).rowsWritten()) < 5);
+});
+
+test("refreshing a feed that hasn't changed writes very little", async () => {
+  site.feeds.events.set("bristol-manual", many(100));
+  await site.events("bristol", "LHR");
+  await site.finishWork();
+  const before = await (await site.store()).rowsWritten();
+  for (let i = 0; i < 10; i++) {
+    await site.advance(MINUTE);
+    await site.events("bristol", "LHR");
+  }
+  const rows = (await (await site.store()).rowsWritten()) - before;
+  assert.ok(rows >= 10 && rows <= 30, `${rows} rows`);
+});
+
+test("processing everything again can be stopped partway", async () => {
+  site.feeds.events.set("bristol-manual", many(35));
+  site.feeds.events.set("ricknodine", many(15, "London"));
+  await refreshAll(site);
+  await site.finishWork();
+  const before = await results();
+  await site.query("UPDATE events SET json = '{}'");
+  await site.query("UPDATE outputs SET body = '{}', hash = 'old'");
+  await site.stopAfter(1);
+  await redeploy();
+  await site.stopAfter(0);
+  assert.deepEqual(await results(), before);
+});
+
+test("a deployment while changes are half saved finishes them", async () => {
+  site.feeds.events.set("bristol-manual", many(50));
+  await site.events("bristol", "LHR");
+  const shown = await site.shown("bristol");
+  site.feeds.events.set("bristol-manual", many(95, "Other"));
+  await site.stopAfter(1);
+  await site.advance(15 * MINUTE);
+  await site.events("bristol", "LHR").catch(() => {});
+  await site.stopAfter(0);
+  await (await site.store()).forgetVersion();
+  await (await site.store()).restart().catch(() => {});
+  for (let i = 0; i < 5; i++) await (await site.store()).runAlarm();
+  assert.deepEqual(await site.shown("bristol"), shown);
+  await site.advance(15 * MINUTE);
+  assert.equal((await site.shown("bristol", "MAN")).length, 95);
 });

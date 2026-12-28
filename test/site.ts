@@ -116,7 +116,8 @@ export class Site {
       await (await this.store()).runAlarm().catch(() => {});
       const [{ left }] = await this.query<{ left: number }>(
         `SELECT (SELECT count(*) FROM todo_events) +
-          (SELECT count(*) FROM todo_outputs) + (SELECT count(*) FROM outbox)
+          (SELECT count(*) FROM todo_outputs) + (SELECT count(*) FROM outbox) +
+          (SELECT count(*) FROM meta WHERE key = 'position' AND value <> '')
           AS left`,
       );
       if (!left) return;

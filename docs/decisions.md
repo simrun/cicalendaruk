@@ -363,3 +363,11 @@ Bookwhen events can be duplicated long after they happened, and those copies loo
 John asked for outages not to make events late, and for the rules to be documented. John also pointed out that events are sometimes only postponed in Bookwhen after their original date, so a moved event is only kept on its old date if there's a copy there, or it's over 30 days old.
 
 Claude chose to record `added late` in the history, and to go by when we notice a move if an outage hides when it happened.
+
+## 57. Only write what a deployment changes
+
+28 December 2026 · The design session found the problem; Claude chose the fix · not yet reviewed
+
+Each deployment wrote about 3,600 Durable Object rows, and 67,029 were written on one day of testing. The free limit is 100,000 a day for the whole account, so staging could have stopped the live site from working.
+
+We still process everything after each deployment, because that costs little and can't be forgotten. Skipping it when a hash of the code hasn't changed would save a little more, but needs an extra build step that has to be right.
