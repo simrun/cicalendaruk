@@ -408,9 +408,9 @@ When adding a test for something important, break the code on purpose to check t
 
 **Everything in the Cloudflare account shares these limits,** including staging, previews and production. So a busy day on staging could affect the live site.
 
-**Rows written are the one to watch.** If we exceed that limit, [no Durable Object in the account works](https://developers.cloudflare.com/durable-objects/platform/pricing/) until midnight UTC, so the live site would show no events or subscriptions. On 27 December 2026, about 19 deployments and changes to secrets, and an import, wrote 67,029 rows. Each deployment wrote about 3,600, because it marked, updated and unmarked every event. Now:
+**Rows written are the one to watch.** If we exceed that limit, [no Durable Object in the account works](https://developers.cloudflare.com/durable-objects/platform/pricing/) until midnight UTC, so the live site would show no events or subscriptions. On 27 December 2026, many deployments, changes to secrets and an import wrote 67,029 rows. Each deployment wrote about 3,600, because it marked, updated and unmarked every event. Now:
 
-- **A deployment that doesn't affect any events** writes about one row for every 10 events, and one for each output.
+- **A deployment that doesn't affect any events** writes about one row for every 10 events, and one for each output. On staging, that was 183 for about 1,100 events.
 - **One that changes every event** writes about one row for each event as well.
 - **A quiet day** writes about 1,300, from 45–60 an hour on staging.
 
