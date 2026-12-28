@@ -200,8 +200,9 @@ Bookwhen doesn't document any of this. It's what we've observed in its feeds, an
 - **An event's ID ends with its start in UK time.** `bwnp-…-ev-sh97-20241109110000` is the event `sh97`, starting at 11:00 on 9 November 2024. So changing the start changes the ID, which looks like one event vanishing and another being added. Changing anything else keeps the ID.
 - **Every date in a series shares the middle part,** `sh97` here. Only the start differs.
 - **A copy gets a new middle part, and is called "Copy of: …"** until the organiser renames it.
-- **A copy starts out with the wrong date.** Some keep the original's, which can be months ago. Others are dated about now: of the 50 "Copy of" events in the merged calendar, 29 were first saved while they were supposedly happening, and the other 21 after they finished.
-- **Organisers also reuse events.** They copy one that has just happened, then change the original's title and date to make the next one. For example, `sh97` became a different workshop in January 2025. The only thing left on the old date is the "Copy of" event.
+- **A copy starts out with the wrong date.** Some keep the original's, which can be months ago. Others are dated about now: of the 50 "Copy of" events in the merged calendar, 29 were first saved while they were supposedly happening, and the other 21 after they finished. All 29 were exactly an hour long, and started on the hour in which they were added, which looks like Bookwhen's default.
+- **Organisers also reuse events.** They copy one that has just happened, then change the original's title and date to make the next one. For example, `sh97` became a different workshop in January 2025, 6 days after it happened. The only thing left on the old date is the "Copy of" event, with exactly the same start. The other example we found was a jam reused after 16 days, which also left a copy.
+- **Some events are postponed late.** If a teacher is ill, the organiser might only move the event in Bookwhen after its original date.
 - **Events leave the feed about 3 months after they happen.**
 
 ### What the words mean
@@ -212,13 +213,20 @@ Bookwhen doesn't document any of this. It's what we've observed in its feeds, an
 
 ### The rules
 
-**1. When an event moves, hide the old version if any of these is true.** Otherwise keep it as a past event, however recent it was.
+**1. When an event moves, decide whether the old version happened.**
+
+Hide it if any of these is true:
 
 - **It was late,** so it was probably a copy that now has its real date. _A copy of October's jam is added in December, then moved to January. Nothing should be left in October._
 - **It hadn't finished,** so it was rescheduled. _Sunday's class is moved to next month on Saturday, or halfway through._ We go by when we notice the move.
 - **The new start is within a day of the old one,** so it was corrected. _At 19:20, a class is changed from 19:00 to 19:15._
 
-We keep the rest because organisers reuse events that really happened. _A workshop on 9 November is changed to a different one in January, 6 days after it happened. Both are shown._
+Otherwise, keep it if the feed has a copy of it, since organisers copy events that happened before they reuse them. That's another event with exactly the same start, which is either late or called "Copy of". It counts if it was in the feed just before the move or is there now, in case it changed at the same time. _A workshop on 9 November is changed to a different one in January, 6 days after it happened, and "Copy of: Workshop" is on 9 November. Both workshops are shown, but not the copy._
+
+Otherwise, rule 4 applies:
+
+- **If it started within the last 30 days, hide it,** as it was probably postponed. _A teacher is ill on Friday, and the class is moved to next month on Monday._
+- **If it started longer ago, keep it.** It's more likely to be an old date of a series, which expired just as others were added.
 
 **2. Hide a late event while there's an original.** That's an event in the same feed that isn't late, that visitors can see, and that starts within 3 hours of it. It can be a past event that has left the feed. A hidden copy that vanishes was removed, however old it is. _"Silent jam" is added on the date of October's jam, and has already been renamed. Only October's jam is shown._
 
@@ -238,7 +246,9 @@ We work out what vanished and moved before looking for originals. Otherwise a co
 | An event is deleted within 30 days of starting                           | Hidden                                  |
 | An event is rescheduled before it finishes                               | Only the new date is shown              |
 | An event's start is corrected, during it or weeks later                  | Only the corrected version is shown     |
-| An event is reused for a new one, days after it happened                 | Both are shown                          |
+| An event is copied, then reused for a new one, days after it happened    | Both are shown                          |
+| An event is postponed within 30 days after its date, with no copy        | Only the new date is shown              |
+| An event is moved over 30 days after its date, with or without a copy    | Both are shown                          |
 | An event's title or description is changed at any time                   | The new version is shown                |
 | A copy still has the old date, even if it's been renamed                 | Only the original is shown              |
 | That copy is moved to its real date                                      | The original and the new date are shown |
@@ -261,9 +271,10 @@ Anything hidden is still in the [history](#history-d1), so it can be recovered.
 
 - **A genuine late event is hidden** if the same feed has another within 3 hours of it.
 - **An event that's removed, then put back after it started, counts as late.** That includes events that a faulty feed left out for a while.
-- **A deleted event is kept if it looks reused.** If an organiser deletes a past date of a series in the same refresh as they add another, we can't tell the difference.
-- **A copy dated about now can be kept.** If it's renamed, wasn't late, and is only moved after it "finishes", it looks like a reused event.
-- **During an outage we can miss a move's timing.** If an event was rescheduled during it, and its old date has passed by the time we notice, we show both. That's better than losing one that happened.
+- **An event that's reused within 30 days without being copied is lost,** as it looks postponed.
+- **An event that's postponed by copying it is still shown on its old date,** if the organiser moves the copy and leaves the original.
+- **A copy dated about now can be kept** if it's renamed, wasn't late, and is only moved after it "finishes". It also needs another copy with the same start, since copies like this are always recent.
+- **During an outage we can miss a move's timing.** We go by when we notice, so an event that was rescheduled before its date can look as if it was moved afterwards. That only matters if there's also a copy of it, when we show both.
 - **An event that's reused after it left the feed** is fine, but one that's deleted and made again from scratch has a new ID, so these rules can't connect them.
 - **If Bookwhen changes its IDs,** no event is late or moved, so only rules 3 and 4 apply.
 
@@ -273,6 +284,7 @@ Anything hidden is still in the [history](#history-d1), so it can be recovered.
 - **Expecting the oldest events to leave first,** and treating any others as removed. A copy of the oldest event is just as old as the original.
 - **Treating any event that we first saw after it started as a copy.** Correcting an event's start gives it a new ID, so that lost genuine events. So would an outage.
 - **Comparing titles or descriptions.** Organisers rename copies before moving them, and different dates of a class have the same title and description.
+- **Showing "Copy of" events when nothing else overlaps them.** Of the 29 in the merged calendar that were dated about now, nothing by the same organiser overlapped 28, so we'd have shown unfinished drafts.
 - **"Late" meaning added after it finished.** Copies are often dated about now, so 29 of the 50 in the merged calendar wouldn't have counted.
 
 ### The importer

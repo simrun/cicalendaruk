@@ -7,6 +7,7 @@ import {
   isUnfinishedCopy,
   regionConfig,
   regionNames,
+  type CalendarEvent,
   type FeedName,
   type RegionName,
   type CalendarFile,
@@ -28,7 +29,6 @@ import {
   calendarHeader,
   isCompleteCalendar,
   processEvent,
-  type ProcessedEvent,
   splitCalendar,
 } from "./ics.ts";
 import { upgrades } from "./upgrades.ts";
@@ -372,7 +372,7 @@ export class CalendarStore extends DurableObject<Env> {
     const added: string[] = [];
     const changed: string[] = [];
     const missing = new Map<string, { late: boolean }>();
-    const known = new Set<string>();
+    const known = new Map<string, { late: boolean }>();
     for (const row of this.#sql.exec<{
       uid: string;
       ics: string;
@@ -381,7 +381,7 @@ export class CalendarStore extends DurableObject<Env> {
       "SELECT uid, ics, late FROM events WHERE feed = ? AND state = 'live'",
       feed,
     )) {
-      known.add(row.uid);
+      known.set(row.uid, { late: !!row.late });
       const ics = events.get(row.uid);
       if (ics === undefined) missing.set(row.uid, { late: !!row.late });
       else if (ics !== row.ics) changed.push(row.uid);
@@ -410,8 +410,16 @@ export class CalendarStore extends DurableObject<Env> {
       const comparison = compareCopies({
         vanished: missing,
         endOf: (uid) =>
-          this.#process(feed, uid)?.event.end.valueOf() ?? Infinity,
+          this.#read(feed, this.#ics(feed, uid))?.end.valueOf() ?? Infinity,
         added: added.filter((uid) => !returned.has(uid)),
+        others: [...known.keys()],
+        isCopy: (uid) =>
+          known.get(uid)?.late ||
+          // It might have been renamed since the last refresh.
+          [events.get(uid), known.has(uid) && this.#ics(feed, uid)].some(
+            (ics) =>
+              ics && isUnfinishedCopy(feed, this.#read(feed, ics)?.title ?? ""),
+          ),
         previousCopyAt: previous.checked_at,
         copyAt: startedAt,
       });
@@ -640,20 +648,28 @@ export class CalendarStore extends DurableObject<Env> {
       )
       .one();
     if (last_start !== null && !todo) return last_start;
-    return this.#process(feed, uid)?.lastStart ?? Infinity;
+    try {
+      const ics = this.#ics(feed, uid);
+      return processEvent(ics, feed, 0, this.#horizon()).lastStart;
+    } catch {
+      return Infinity;
+    }
   }
 
-  /** Returns undefined if it can't be read. */
-  #process(feed: FeedName, uid: string): ProcessedEvent | undefined {
-    const { ics, changed_at } = this.#sql
-      .exec<EventRow>(
-        "SELECT * FROM events WHERE feed = ? AND uid = ?",
+  #ics(feed: FeedName, uid: string): string {
+    return this.#sql
+      .exec<{ ics: string }>(
+        "SELECT ics FROM events WHERE feed = ? AND uid = ?",
         feed,
         uid,
       )
-      .one();
+      .one().ics;
+  }
+
+  /** Returns undefined if it can't be read. */
+  #read(feed: FeedName, ics: string): CalendarEvent | undefined {
     try {
-      return processEvent(ics, feed, changed_at, this.#horizon());
+      return processEvent(ics, feed, 0, this.#horizon()).event;
     } catch {
       return undefined;
     }

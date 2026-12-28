@@ -356,10 +356,10 @@ Emails come from `alerts.cicalendar.uk`, so that the rules for alerts don't cove
 
 ## 56. Hide copies of old events until organisers move them
 
-27 December 2026 · John and the design session · not yet fully reviewed
+28 December 2026 · John and the design session
 
 Bookwhen events can be duplicated long after they happened, and those copies looked like events that had expired. The [spec](spec.md#copied-and-moved-bookwhen-events) has the rules, the reasons for them, and what we rejected.
 
-John called an earlier version "reasonable at first glance", asked for outages not to make events late, and asked for the rules to be documented. John hasn't confirmed the rule that keeps an event that was reused soon after it happened.
+John asked for outages not to make events late, and for the rules to be documented. John also pointed out that events are sometimes only postponed in Bookwhen after their original date, so a moved event is only kept on its old date if there's a copy there, or it's over 30 days old.
 
 Claude chose to record `added late` in the history, and to go by when we notice a move if an outage hides when it happened.

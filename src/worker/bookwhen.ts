@@ -33,6 +33,10 @@ export interface Comparison {
   endOf: (uid: string) => number;
   /** IDs that we've never had, or that were removed. */
   added: string[];
+  /** Other events in the feed, now or just before. */
+  others: string[];
+  /** Whether one of `others` was late, or is called "Copy of", now or before. */
+  isCopy: (uid: string) => boolean;
   /** When the previous complete copy of the feed was from, if there was one. */
   previousCopyAt: number | null;
   /** When this one is from. */
@@ -40,13 +44,16 @@ export interface Comparison {
 }
 
 /**
- * Finds events that are `late`, and those that moved. Old versions of events
- * that moved are either `replaced`, or `reused` if they happened first.
+ * Finds events that are `late`, and the old versions of events that moved, if
+ * they were `replaced`, or were `reused` after they happened. It might not be
+ * able to tell, in which case they aren't in either.
  */
 export function compareCopies({
   vanished,
   endOf,
   added,
+  others,
+  isCopy,
   previousCopyAt,
   copyAt,
 }: Comparison): Record<"late" | "replaced" | "reused", Set<string>> {
@@ -59,7 +66,7 @@ export function compareCopies({
   );
   const late = new Set<string>();
   const replaced = new Set<string>();
-  const moved = new Set<string>();
+  const moved = new Map<string, { series: string; start: number }>();
   for (const uid of added) {
     const id = parseId(uid);
     if (!id) continue;
@@ -72,14 +79,28 @@ export function compareCopies({
     if (wasMissing && (!nearest || nearest.late)) late.add(uid);
 
     for (const old of olds) {
-      moved.add(old.uid);
+      moved.set(old.uid, old);
       const wasCorrected = distance(old) <= CORRECTION;
       if (old.late || wasCorrected || endOf(old.uid) > copyAt) {
         replaced.add(old.uid);
       }
     }
   }
-  const reused = new Set([...moved].filter((uid) => !replaced.has(uid)));
+  // Organisers copy an event that happened before they reuse it. Without a copy,
+  // it was probably postponed.
+  const reused = new Set<string>();
+  for (const [uid, old] of moved) {
+    if (replaced.has(uid)) continue;
+    const hasCopy = [...added, ...others].some((other) => {
+      const id = parseId(other);
+      return (
+        id?.start === old.start &&
+        id.series !== old.series &&
+        (late.has(other) || isCopy(other))
+      );
+    });
+    if (hasCopy) reused.add(uid);
+  }
   return { late, replaced, reused };
 }
 

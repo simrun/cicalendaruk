@@ -315,33 +315,82 @@ test("being stopped partway doesn't keep an event's old version", async () => {
   assert.equal((await show(...series("19:15"))).length, 25);
 });
 
-for (const [days, oldDay, newDay] of [
-  [6, "20270109", "20270320"],
-  [16, "20270109", "20270206"],
-] as const) {
-  test(`an event that's reused ${days} days later stays`, async () => {
-    // They copy what just happened, then change the original to a new event.
-    const happened = make("s1", "Workshop", oldDay);
-    await show(happened);
-    await goTo("2027-01-09T22:00:00");
-    await show(happened);
-    await site.advance(days * DAY);
-    const copy = make("s2", "Copy of: Workshop", oldDay);
-    const reused = make("s1", "Different workshop", newDay);
-    const shown = await show(reused, copy);
-    assert.equal(shown.length, 2);
-    assert.match(shown[0], /^2027-01-09T19:00 Workshop$/);
-    assert.match(shown[1], /19:00 Different workshop$/);
+const workshop = make("s1", "Workshop", "20270109");
+const nextWorkshop = make("s1", "Next workshop", "20270320");
+const happened = "2027-01-09T19:00 Workshop";
+const next = "2027-03-20T19:00 Next workshop";
 
-    // It still counts as the original once the copy is renamed.
-    await site.advance(DAY);
-    const renamed = make("s2", "Next workshop", oldDay);
-    assert.deepEqual(await show(reused, renamed), shown);
+/** Moves an event that has happened to a later date. */
+async function reuse(days: number, ...copies: FakeEvent[]): Promise<string[]> {
+  await show(workshop);
+  await goTo("2027-01-09T22:00:00");
+  await show(workshop);
+  await site.advance(days * DAY);
+  return show(nextWorkshop, ...copies);
+}
+
+for (const [days, title] of [
+  [6, "Copy of: Workshop"],
+  [16, "Renamed already"],
+] as const) {
+  test(`an event that's copied and reused ${days} days later stays`, async () => {
+    // They copy what just happened, then change the original to a new event.
+    const copy = make("s2", title, "20270109");
+    const expected = [happened, next];
+    assert.deepEqual(await reuse(days, copy), expected);
+    await checkRestoring();
+
+    // It stays when the copy is renamed, and then moved.
+    await site.advance(MINUTE);
+    const renamed = make("s2", "Another", "20270109");
+    assert.deepEqual(await show(nextWorkshop, renamed), expected);
+    await site.advance(MINUTE);
+    const moved = make("s2", "Another", "20270220");
+    const all = [happened, "2027-02-20T19:00 Another", next];
+    assert.deepEqual(await show(nextWorkshop, moved), all);
     await checkRestoring();
     await site.advance(200 * DAY);
-    assert.deepEqual(await show(), shown);
+    assert.deepEqual(await show(), all);
   });
 }
+
+for (const [how, ...after] of [
+  ["renamed", make("s2", "Another", "20270109")],
+  ["moved", make("s2", "Another", "20270220")],
+  ["deleted"],
+] as [string, ...FakeEvent[]][]) {
+  test(`a copy counts if it's ${how} just as the original is reused`, async () => {
+    await show(workshop);
+    // During it, so that the copy isn't late.
+    await goTo("2027-01-09T18:59:00");
+    await show(workshop);
+    await goTo("2027-01-09T19:30:00");
+    await show(workshop, make("s2", "Copy of: Workshop", "20270109"));
+    await goTo("2027-01-12T12:00:00");
+    const shown = await show(nextWorkshop, ...after);
+    assert.ok(shown.includes(happened), shown.join());
+    assert.ok(shown.includes(next));
+  });
+}
+
+test("an event that's only moved after its date was postponed", async () => {
+  // Neither of these is a copy of it.
+  const other = make("s2", "Other", "20270109");
+  const halfHourLater = make("s3", "Copy of: Other", "20270109", "19:30");
+  await show(workshop, other);
+  await goTo("2027-01-09T22:00:00");
+  await show(workshop, other);
+  await site.advance(5 * DAY);
+  const expected = ["2027-01-09T19:00 Other", next];
+  assert.deepEqual(await show(nextWorkshop, other, halfHourLater), expected);
+  await checkRestoring();
+});
+
+test("an event that's moved long after its date is kept", async () => {
+  // It's more likely to be an old date of a series that's expiring.
+  assert.deepEqual(await reuse(40), [happened, next]);
+  await checkRestoring();
+});
 
 for (const [when, now] of [
   ["before it happens", "2027-01-10T18:00:00"],
