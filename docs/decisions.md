@@ -366,18 +366,21 @@ Claude chose to record `added late` in the history, and to go by when we notice 
 
 ## 57. Write fewer rows to the Durable Object
 
-28 December 2026 · The design session found the problem, and John asked for it to be reduced further; Claude chose how · not yet reviewed
+28 December 2026 · John chose how deployments work; the design session found the problem and proposed that; Claude did the rest · not yet fully reviewed
 
 Cloudflare's free plan allows 100,000 rows to be written a day, across the whole account. Each deployment to staging wrote about 3,600, so a busy day there could have stopped the live site from showing events.
 
-A deployment used to process every event again, in case the code had changed. That was three writes per event: marking it as needing work, saving its result, and unmarking it. Claude's first fix only saved results that were different, which cut an unchanged deployment to about 180 rows, but not to none. It still saved its position after every 10 events and every output, so that it could continue if Cloudflare stopped it.
+**Deployments** process every event again, in case the code changed. That was three writes per event: marking it as needing work, saving its result, and unmarking it. We tried two other ways first:
 
-Now it skips all of that if the Worker's code is the same, by comparing a hash of it. The hash covers everything in the Worker, so there's no list of files to forget, and the Worker can't be built without it. If the code did change, it still processes everything and saves its position.
+1. Only saving results that were different. An unchanged deployment still wrote about 180 rows, because it saved its position after every 10 events and every output, in case Cloudflare stopped it.
+2. Skipping all of that if a hash of the Worker's code was the same. That worked, but it was another build step to get right, and saving less often achieves nearly the same.
 
-Other changes also reduce writes:
+John preferred to keep the position in memory, and only save when it starts and finishes. If it's stopped partway, it starts again, and saves its position from then on. That writes about 5 rows, whether or not the code changed. The cost is about 0.1–0.2 seconds of CPU time for each deployment, including changes to secrets.
+
+**Other changes** also reduce writes:
 
 - **Refreshing an unchanged feed writes 1 row, not 3.** When we last asked for a feed is only kept in memory. Losing it might cause an extra fetch.
-- **Adding events writes about 4 rows each, not 10–15.** Events are processed as they're saved, and an import rebuilds outputs once at the end. The cost is that a large change which is stopped partway needs another fetch to finish.
+- **Adding events writes about 4 rows each, not 10–15.** Events are processed as they're saved, and an import rebuilds outputs once at the end. The cost is that a large change which is stopped partway [needs another fetch](spec.md#if-a-large-change-is-stopped-partway).
 - **Editing an event writes about 16, not 60.** Each feed has one number saying which output to build next, instead of a row for each output.
 
 The [spec](spec.md#free-plan-limits) has the current figures.

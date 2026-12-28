@@ -128,4 +128,6 @@ export const upgrades: string[] = [
   ALTER TABLE events ADD early INTEGER NOT NULL DEFAULT 0;
   UPDATE events SET early = 1 WHERE last_start > unixepoch() * 1000;
   `,
+  // Replaced by "progress".
+  "DELETE FROM meta WHERE key IN ('version', 'position')",
 ];

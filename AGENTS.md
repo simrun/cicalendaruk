@@ -27,7 +27,7 @@ Things that are easy to break:
 
 - **Keep heavy work out of the Worker.** The free plan gives it 10 ms of CPU time per request, and just reading several feeds as text used more than that. The Durable Object gets far more in practice.
 - **Durable Object work must be split into small steps,** with `#stepSaved()` between them. The free plan might limit each run to 10 ms of CPU time.
-- **Write as few Durable Object rows as possible.** Staging shares a daily limit with the live site, which stops working if we exceed it. The [spec](docs/spec.md#free-plan-limits) says what writes them. Any deployment that changes the Worker's code processes all events again, so that must only write what's different.
+- **Write as few Durable Object rows as possible.** Staging shares a daily limit with the live site, which stops working if we exceed it. The [spec](docs/spec.md#free-plan-limits) says what writes them. Every deployment processes all events again, so that must only write what's different.
 - **To change a database, never edit the SQL that created it,** because existing databases won't run it again. Add a step to `src/worker/upgrades.ts`. The D1 history in `src/worker/history.ts` has no such steps yet, so it would need them.
 - **Never return some of a subscription's feeds without the others.** Apps would delete the missing events.
 - **Cloudflare's clock doesn't move while code is running,** so code can't time itself.
@@ -72,7 +72,7 @@ git push origin HEAD:staging
 
 Pushing any other branch creates a preview, at an address like `<branch>-cicalendaruk-staging.<account>.workers.dev`. **Previews have no timer,** so events only update when someone opens a page or subscription. They also have no history database. In `wrangler.jsonc`, they don't inherit settings, so add new bindings under `previews` and `env.production` too.
 
-After deploying, check a page, `/events/bristol.json?refresh=`, and a subscription. If the Worker's code changed, all events are processed again, so new events can take a few seconds.
+After deploying, check a page, `/events/bristol.json?refresh=`, and a subscription. All events are processed again, so new events can take a few seconds.
 
 Each push also makes Cloudflare Pages try to build a preview, which fails. That's expected until the old site is gone.
 

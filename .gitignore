@@ -1,10 +1,8 @@
 node_modules/
 dist/
-src/worker/code-hash.js
 .wrangler/
 .dev.vars*
 .env*
 test-results/
-test/.tmp-*/
 *.tsbuildinfo
 .DS_Store

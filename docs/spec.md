@@ -115,14 +115,16 @@ If a page ever needs more feeds than that, it could ask for a few at a time in s
 
 ### Work in small, saved steps
 
-Large jobs, such as a feed's first copy, a new filter or a big change, process 10 events at a time (roughly 5–6 ms).
+Large jobs, such as a feed's first copy, a new filter or a big change, process 10 events at a time.
+
+**How long that takes** depends on whether the code has already run since the Durable Object started. With staging's real events on a development machine, 10 took about 1.1 ms once it had, and all 921 took about 130 ms. But the first 10 took about 20 ms, because JavaScript is slow until it has been compiled and optimised. Smaller batches wouldn't change that. Cloudflare has let one call on staging use 216 ms.
 
 - **Save after every batch, and keep going** for up to about 200 ms of work per run. Schedule a Durable Object alarm for whatever is left.
-- **If Cloudflare stops a run early, finished batches are kept.** The alarm retries and continues from there. So if the limit fell to 10 ms, big jobs would take more runs instead of failing.
-- **Process events as they're saved,** which writes fewer rows than saving them first. If a refresh is stopped partway, the next one finds what's left. That needs another fetch, but only when more than 10 events change at once.
+- **If Cloudflare stops a run early, finished batches are kept.** So if the limit fell to 10 ms, big jobs would take more runs instead of failing.
+- **Process events as they're saved,** which writes fewer rows than saving them first. If that's [stopped partway](#if-a-large-change-is-stopped-partway), it needs another fetch to finish, but only when more than 10 events change at once.
 - **Keep serving the previous version of a feed until all of its changes are ready,** so nobody sees half of them.
-- **Process everything again when the Worker's code changes,** in case the results would be different. Nobody has to remember to trigger it: `scripts/hash-worker.ts` hashes the whole Worker, including its packages, each time it's built. If the hash is the same as last time, there's nothing to do. Without a hash, the build fails.
-- **Only write results that are different.** When everything is processed again, it also saves its position after every 10 events and every output, so that it can continue if it's stopped. See the [limit on rows written](#free-plan-limits).
+- **Process everything again after each deployment,** in case the code, filters or regions changed. Nobody has to remember to trigger it. It only writes results that are different, and two rows to say that it has started and finished. Cloudflare counts changing a secret as a deployment, so this has to be cheap. See the [limit on rows written](#free-plan-limits).
+- **If that's stopped partway, take more care.** Normally its position is only in memory, so it has to start again. If the same version had started but not finished, it saves its position after every batch from then on, so that it always makes progress. That writes about 160 more rows. A newer version starts afresh.
 - **Count batches, not time.** On Cloudflare the clock doesn't move while code is running, so the code can't measure its own CPU use.
 - **`await` storage between batches.** Writes with no `await` between them are saved as a single unit, so a stopped run could lose them all.
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
@@ -131,9 +133,25 @@ Cloudflare sometimes logs an alarm as `canceled`, probably because another job r
 
 Saving progress after a CPU limit is **(unverified)**, because the local runtime doesn't enforce the limit. The tests simulate it by aborting the Durable Object after every step.
 
+#### If a large change is stopped partway
+
+This is when more than 10 events in a feed change at once, such as in its first copy, and Cloudflare stops us before they're all saved.
+
+- **What's saved:** the batches that finished. Each saves its events and their entries for the history together. We also save that the feed is half done, and don't change when we last got a complete copy.
+- **What visitors see:** the feed as it was before, on pages and in subscriptions, as neither is rebuilt until every change is saved. If it was the feed's first copy, pages say that they couldn't load those events, and subscriptions that need them return an error.
+- **What finishes it:** the next fetch of that feed. The alarm can't, because the rest of the changes were only in memory.
+  - Usually that's the next visitor to a page that shows the feed. They can't use the same Cloudflare location for 15 minutes, as it counts as having failed.
+  - Otherwise it's the timer, once our last complete copy is 30 minutes old. So it normally takes up to 35 minutes from that copy, or about 50 if the timer was what got stopped.
+- **Why nothing is lost:** a feed always contains all of its events, so the next fetch finds whatever is still different. The one exception is a change that the organiser undoes before then, which the history never sees.
+- **Why nothing is recorded twice:** the next fetch is compared with the events that were saved, so those look unchanged. As an event and its history entry are saved together, neither can exist without the other. Both versions of an event that [moved](#copied-and-moved-bookwhen-events) are also saved together, so that it still looks like a move.
+
+If it's stopped after everything is saved, but before pages and subscriptions are rebuilt, the alarm finishes it without another fetch.
+
+#### What we've measured
+
 **On staging**, the first load of every feed took up to 119 ms in one call, and Cloudflare didn't stop it.
 
-**Cold starts:** the first update after a restart took very roughly 10–30 ms, as the code isn't optimised yet. The same steps help, since each retry resumes where the last stopped, but only if a single step fits within the limit. Cloudflare also tolerates occasional overruns.
+**A stricter limit could still be a problem just after a restart.** Working in steps only helps if one step fits within the limit, and the first is much the slowest. Cloudflare tolerates occasional overruns.
 
 ## Storage
 
@@ -393,7 +411,7 @@ When adding a test for something important, break the code on purpose to check t
 - **Production** is a Worker called `cicalendaruk-production`, which Workers Builds deploys when `main` is pushed.
 - **Staging is a separate Worker,** `cicalendaruk-staging`, with its own Durable Object, D1 database and secrets. Workers Builds deploys the `staging` branch to it. To try some work there, push it to that branch. It's for testing everything together, including timers.
 - **Other branches get a [preview](https://developers.cloudflare.com/workers/previews/)** of that Worker, each with its own address and Durable Object. Timers don't run there, so a feed only refreshes when someone opens a page, a subscription or a `/feeds` address. Previews don't keep a history, so they can't mix their changes with staging's. Their secrets are separate from staging's, under the Worker's Previews settings.
-- **One site's settings can't be deployed to the other.** `wrangler.jsonc` has staging's settings at the top level, and production's under `env`, so forgetting `--env production` never affects the live site from someone's own computer. In Workers Builds it would, as Cloudflare replaces the name in the settings with that of the Worker it's building. So `scripts/before-deploying.ts` runs first, and stops a deployment if they don't match, or if production is deployed from anywhere but `main`.
+- **One site's settings can't be deployed to the other.** `wrangler.jsonc` has staging's settings at the top level, and production's under `env`, so forgetting `--env production` never affects the live site from someone's own computer. In Workers Builds it would, as Cloudflare replaces the name in the settings with that of the Worker it's building. So `scripts/check-deployment.ts` runs first, and stops a deployment if they don't match, or if production is deployed from anywhere but `main`.
 - Search engines are asked not to index `workers.dev` addresses.
 
 ### Free plan limits
@@ -411,15 +429,15 @@ When adding a test for something important, break the code on purpose to check t
 
 **Rows written are the one to watch.** If we exceed that limit, [no Durable Object in the account works](https://developers.cloudflare.com/durable-objects/platform/pricing/) until midnight UTC, so the live site would show no events or subscriptions. On 27 December 2026, many deployments, changes to secrets and an import wrote 67,029 rows, when each deployment wrote about 3,600.
 
-| What happens                                     | Rows        | Depends on                                                         |
-| ------------------------------------------------ | ----------- | ------------------------------------------------------------------ |
-| Deployment that doesn't change the Worker's code | about 0     | Nothing. Includes documents, tests, secrets and most updates       |
-| One that changes it, but not any results         | about 160   | One for every 10 events, and 2–4 for each feed on each page        |
-| One that changes every event's result            | about 1,300 | One for each event as well                                         |
-| Refreshing a feed that hasn't changed            | 1           | Feeds: 10 are refreshed every 30 minutes, so 480 a day             |
-| Someone opening a page                           | up to 7     | Feeds on the page, if they were last refreshed over 10 seconds ago |
-| Editing an event                                 | about 16    | Pages that show the feed                                           |
-| Adding an event, in bulk                         | about 4     | Events added, by a first copy, import or restore                   |
+| What happens                                            | Rows           | Depends on                                                         |
+| ------------------------------------------------------- | -------------- | ------------------------------------------------------------------ |
+| Deployment that doesn't change any results, or a secret | about 5        | Nothing                                                            |
+| The same, if it's stopped partway                       | about 160 more | One for every 10 events, and 2–4 for each feed on each page        |
+| Deployment that changes every event's result            | about 1,150    | One for each event, and a few for each feed                        |
+| Refreshing a feed that hasn't changed                   | 1              | Feeds: 10 are refreshed every 30 minutes, so 480 a day             |
+| Someone opening a page                                  | up to 7        | Feeds on the page, if they were last refreshed over 10 seconds ago |
+| Editing an event                                        | about 16       | Pages that show the feed                                           |
+| Adding an event, in bulk                                | about 4        | Events added, by a first copy, import or restore                   |
 
 These are for 1,100 events, about as many as there were in December 2026. `test/processing.test.ts` checks an upper limit for each. To see the latest figures, run it with `SHOW_ROWS=1`.
 

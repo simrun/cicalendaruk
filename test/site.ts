@@ -117,7 +117,9 @@ export class Site {
       const [{ left }] = await this.query<{ left: number }>(
         `SELECT (SELECT count(*) FROM outbox) +
           (SELECT count(*) FROM feeds WHERE next_output IS NOT NULL) +
-          (SELECT count(*) FROM meta WHERE key = 'position' AND value <> '')
+          NOT EXISTS (SELECT 1 FROM meta
+            WHERE key = 'progress' AND value ->> '$.finished'
+              AND value ->> '$.version' <> 'old')
           AS left`,
       );
       if (!left) return;

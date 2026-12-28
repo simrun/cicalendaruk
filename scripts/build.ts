@@ -1,14 +1,10 @@
-// Builds the static pages into dist/. Wrangler builds the Worker itself, but needs
-// a hash of its code.
+// Builds the static pages into dist/. Wrangler builds the Worker itself.
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { build } from "esbuild";
 
 import { buildPages } from "../src/site/pages.ts";
-import { writeCodeHash } from "./hash-worker.ts";
-
-await writeCodeHash();
 
 const root = path.join(import.meta.dirname, "..");
 const dist = path.join(root, "dist");

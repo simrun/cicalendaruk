@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { test } from "node:test";
 
-import { build } from "esbuild";
-
 import { batchHistory } from "../scripts/batch-history.ts";
-import { hashWorker } from "../scripts/hash-worker.ts";
 import { upgrades } from "../src/worker/upgrades.ts";
 import { bookwhenEvent, event, weeklySeries } from "./fake-feeds.ts";
 import { jam, many, refreshAll, useSite } from "./helpers.ts";
@@ -302,6 +297,7 @@ test("existing steps for upgrading the database haven't changed", () => {
     "3a0f305bbae658aa",
     "c05ca85bcac20965",
     "4ee746a1d20d3ef5",
+    "941b3bdea8f69183",
   ]);
 });
 
@@ -316,7 +312,7 @@ test("restarting doesn't repeat upgrades or lose anything", async () => {
   assert.equal(Number(value), upgrades.length);
 });
 
-for (const from of [1, 4]) {
+for (const from of [1, 4, 5]) {
   test(`a database after upgrade ${from} is upgraded`, async () => {
     const old = bookwhenEvent("x", "s1", "Old", "20261201");
     const future = bookwhenEvent("x", "s2", "Future", "20270301");
@@ -426,19 +422,17 @@ test("deployments write few rows", async () => {
   await fillSite();
   const before = await results();
   assert.equal(before.events.length, 1100);
+  // Changing a secret counts as a deployment too.
+  checkRows("Same results", await redeploy(), 9);
+  assert.deepEqual(await results(), before);
 
-  // Changing a secret or a document doesn't change the code.
+  await makeOutdated();
+  checkRows("Changing every event", await redeploy(), 1250);
+  assert.deepEqual(await results(), before);
+
+  // Nothing's left to do, so starting again is free.
   await site.restart();
   assert.ok((await (await site.store()).rowsWritten()) < 5);
-
-  checkRows("Changing the code", await redeploy(), 200);
-  assert.deepEqual(await results(), before);
-
-  // This is as if the old code gave different results for every event.
-  await site.query("UPDATE events SET json = '{}', last_start = 0");
-  await site.query("UPDATE outputs SET body = '{}', hash = 'old'");
-  checkRows("Changing every event", await redeploy(), 1400);
-  assert.deepEqual(await results(), before);
 });
 
 test("refreshing and editing feeds writes few rows", async () => {
@@ -499,18 +493,153 @@ test("adding events writes few rows", async () => {
   checkRows("Restore, for each event", restored / COUNT, 5);
 });
 
-test("processing everything again can be stopped partway", async () => {
-  site.feeds.events.set("bristol-manual", many(35));
+/** As if the old code had called everything "Old". */
+async function makeOutdated(): Promise<void> {
+  await site.query(
+    `UPDATE events SET json = replace(json, '"title":"', '"title":"Old '),
+      subscription_ics = replace(subscription_ics, 'SUMMARY:', 'SUMMARY:Old ')`,
+  );
+  await site.query(
+    `UPDATE outputs SET hash = 'old', body = iif(format = 'json',
+      replace(body, '"title":"', '"title":"Old '),
+      replace(body, 'SUMMARY:', 'SUMMARY:Old '))`,
+  );
+}
+
+/** Restarts with new code, but doesn't do any work yet. */
+async function startNewVersion(): Promise<void> {
+  await (await site.store()).forgetVersion();
+  await (await site.store()).restart().catch(() => {});
+}
+
+/** Checks that nobody sees some of a feed's old results with some new ones. */
+async function checkComplete(): Promise<void> {
+  const { feeds } = await site.events("bristol");
+  const events = feeds[0].events!;
+  const old = events.filter(({ title }) => title.startsWith("Old "));
+  assert.equal(events.length, 95);
+  assert.ok(old.length === 0 || old.length === 95, `${old.length} old`);
+  const text = await (await site.subscribe("bristol=all")).text();
+  const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
+  assert.equal(count(/SUMMARY:/g), 95);
+  assert.ok([0, 95].includes(count(/SUMMARY:Old /g)));
+}
+
+/** Two feeds, one of which checkComplete looks at. */
+async function fillTwoFeeds() {
+  site.feeds.events.set("bristol-manual", many(95));
   site.feeds.events.set("ricknodine", many(15, "London"));
   await refreshAll(site);
   await site.finishWork();
-  const before = await results();
-  await site.query("UPDATE events SET json = '{}'");
-  await site.query("UPDATE outputs SET body = '{}', hash = 'old'");
+  return results();
+}
+
+const isFinished = async () => {
+  const [row] = await site.query<{ finished: number }>(
+    `SELECT value ->> '$.finished' AND value ->> '$.version' <> 'old'
+      AS finished FROM meta WHERE key = 'progress'`,
+  );
+  return !!row?.finished;
+};
+
+test("being stopped once while processing everything is fine", async () => {
+  const before = await fillTwoFeeds();
+  // Early, partway through the events, and partway through the outputs.
+  for (const steps of [1, 6, 16]) {
+    await makeOutdated();
+    await site.stopAfter(steps);
+    await startNewVersion();
+    await (await site.store()).runAlarm().catch(() => {});
+    assert.equal(await isFinished(), false);
+    await checkComplete();
+    await site.stopAfter(0);
+    await site.finishWork();
+    assert.deepEqual(await results(), before, `stopped after ${steps}`);
+  }
+});
+
+test("processing everything finishes even if it's always stopped", async () => {
+  const before = await fillTwoFeeds();
+  await makeOutdated();
+  await startNewVersion();
   await site.stopAfter(1);
-  await redeploy();
-  await site.stopAfter(0);
+  let stops = 0;
+  for (; !(await isFinished()); stops++) {
+    assert.ok(stops < 50, "It isn't making progress");
+    await (await site.store()).runAlarm().catch(() => {});
+    await checkComplete();
+  }
+  assert.ok(stops > 10, `${stops} stops`);
+  await site.finishWork();
   assert.deepEqual(await results(), before);
+});
+
+test("a new version starts again if the last one didn't finish", async () => {
+  const before = await fillTwoFeeds();
+  await startNewVersion();
+  await site.stopAfter(1);
+  for (let i = 0; i < 6; i++) {
+    await (await site.store()).runAlarm().catch(() => {});
+  }
+  assert.equal(await isFinished(), false);
+  // The new version gives different results for the events that were done too.
+  await makeOutdated();
+  await startNewVersion();
+  await checkComplete();
+  await site.stopAfter(0);
+  await site.finishWork();
+  assert.deepEqual(await results(), before);
+});
+
+test("feeds can change while everything is processed again", async () => {
+  await fillTwoFeeds();
+  const rename = (title: string) => {
+    const events = many(95);
+    for (const e of events.slice(0, 50)) e.lines[2] = `SUMMARY:${title}`;
+    site.feeds.events.set("bristol-manual", events);
+  };
+  const countTitled = async (title: string) =>
+    (await site.shown("bristol")).filter((event) => event.endsWith(title))
+      .length;
+
+  // At the same time.
+  await makeOutdated();
+  await startNewVersion();
+  await (await site.store()).set("step delay", 20);
+  rename("Edited");
+  await site.advance(MINUTE);
+  const work = (await site.store()).runAlarm();
+  await site.events("bristol", "LHR");
+  await work;
+  await (await site.store()).set("step delay", 0);
+  await checkComplete();
+  assert.equal(await countTitled("Edited"), 50);
+
+  // After being stopped partway.
+  await makeOutdated();
+  await startNewVersion();
+  await site.stopAfter(3);
+  for (let i = 0; i < 2; i++) {
+    await (await site.store()).runAlarm().catch(() => {});
+  }
+  rename("Again");
+  await site.advance(MINUTE);
+  await site.events("bristol", "LHR").catch(() => {});
+  await checkComplete();
+  await site.stopAfter(0);
+  // Only some of the feed's changes were saved, so it needs another refresh.
+  await (await site.store()).runAlarm();
+  await checkComplete();
+  await site.advance(15 * MINUTE);
+  await site.events("bristol", "LHR");
+  await checkComplete();
+  assert.equal(await countTitled("Again"), 50);
+  assert.equal(await countTitled("Edited"), 0);
+  const [{ old }] = await site.query<{ old: number }>(
+    `SELECT count(*) AS old FROM events
+      WHERE json LIKE '%"title":"Old %' OR subscription_ics LIKE '%:Old %'`,
+  );
+  assert.equal(old, 0);
 });
 
 test("a deployment while changes are half saved finishes them", async () => {
@@ -561,66 +690,4 @@ test("events that repeat for ever gain another day each day", async () => {
   await site.advance(DAY);
   await site.tick();
   assert.equal((await site.shown("bristol")).length, before.length + 1);
-});
-
-test("the hash changes with any of the Worker's code, and is needed", async () => {
-  const folder = await mkdtemp(path.join(import.meta.dirname, ".tmp-"));
-  try {
-    const root = path.join(import.meta.dirname, "..");
-    await cp(path.join(root, "src"), path.join(folder, "src"), {
-      recursive: true,
-    });
-    await cp(
-      path.join(root, "wrangler.jsonc"),
-      path.join(folder, "wrangler.jsonc"),
-    );
-    await cp(
-      path.join(root, "node_modules/ical.js"),
-      path.join(folder, "node_modules/ical.js"),
-      { recursive: true },
-    );
-    const original = await hashWorker(folder);
-    // The Worker was built with it.
-    const { codeHash } = await import("../src/worker/code-hash.js");
-    assert.equal(codeHash, original);
-
-    const edit = async (file: string, from: string, to: string) => {
-      const name = path.join(folder, file);
-      const text = await readFile(name, "utf8");
-      assert.ok(text.includes(from), file);
-      await writeFile(name, text.replaceAll(from, to));
-      const hash = await hashWorker(folder);
-      await writeFile(name, text);
-      return hash;
-    };
-    for (const [file, from, to] of [
-      ["src/config.ts", "CI Bristol", "CI Bristol 2"],
-      ["src/worker/time.ts", "Europe/London", "Europe/Paris"],
-      ["src/worker/store.ts", "30 * DAY", "31 * DAY"],
-      ["node_modules/ical.js/dist/ical.js", "vevent", "vevent2"],
-      ["wrangler.jsonc", "2026-12-15", "2026-12-16"],
-    ]) {
-      assert.notEqual(await edit(file, from, to), original, file);
-    }
-    // But a comment doesn't matter.
-    assert.equal(
-      await edit("src/worker/time.ts", "export", "// Hello\nexport"),
-      original,
-    );
-
-    // Without the file, building the real Worker fails.
-    await rm(path.join(folder, "src/worker/code-hash.js"), { force: true });
-    await assert.rejects(
-      build({
-        entryPoints: [path.join(folder, "src/worker/index.ts")],
-        bundle: true,
-        external: ["cloudflare:*"],
-        write: false,
-        logLevel: "silent",
-      }),
-      /code-hash/,
-    );
-  } finally {
-    await rm(folder, { recursive: true });
-  }
 });

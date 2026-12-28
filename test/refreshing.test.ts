@@ -200,7 +200,7 @@ test("visitors don't wait for work caused by a deployment", async () => {
     await site.store()
   ).isRefreshing(["bristol-manual"]);
   const [{ waiting }] = await site.query<{ waiting: number }>(
-    "SELECT count(*) AS waiting FROM meta WHERE key = 'position' AND value <> ''",
+    "SELECT count(*) AS waiting FROM meta WHERE key = 'progress' AND value ->> '$.version' = 'old'",
   );
   assert.ok(waiting > 0);
   assert.equal(refreshing, false);

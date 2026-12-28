@@ -139,7 +139,11 @@ export class CalendarStore extends RealStore {
 
   /** Acts as if new code was deployed. */
   async forgetVersion(): Promise<void> {
-    this.ctx.storage.sql.exec("DELETE FROM meta WHERE key = 'version'");
+    // Keeps how far the old version got, in case it hadn't finished.
+    this.ctx.storage.sql.exec(
+      `UPDATE meta SET value = json_set(value, '$.version', 'old')
+        WHERE key = 'progress'`,
+    );
     await this.ctx.storage.sync();
   }
 }
