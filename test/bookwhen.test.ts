@@ -475,3 +475,63 @@ test("a new start that has passed isn't late if the old one wasn't", async () =>
   await site.advance(100 * DAY);
   assert.deepEqual(await show(), expected);
 });
+
+for (const when of ["first", "just before moving each"]) {
+  test(`copies made together, and renamed ${when}, leave nothing behind`, async () => {
+    // New copies start on the hour in which they were made, and last an hour.
+    const ids = ["a", "b", "c", "d", "e"];
+    const copies = (title: string) =>
+      ids.map((id) => {
+        const copy = make(id, `${title} ${id}`, "20270110", "20:00");
+        copy.lines = copy.lines.map((line) =>
+          line.replace(/T220000$/, "T210000"),
+        );
+        return copy;
+      });
+    await show();
+    await goTo("2027-01-10T19:55:00");
+    await show();
+    await goTo("2027-01-10T20:05:00");
+    await show(...copies("Copy of: Jam"));
+    await site.advance(5 * MINUTE);
+    const renamed = copies("Jam");
+    const remaining = when === "first" ? [...renamed] : copies("Copy of: Jam");
+    await show(...remaining);
+
+    await goTo("2027-01-10T21:10:00");
+    const moved: FakeEvent[] = [];
+    for (const [i, id] of ids.entries()) {
+      remaining[0] = renamed[i];
+      await show(...moved, ...remaining);
+      await site.advance(MINUTE);
+      remaining.shift();
+      moved.push(make(id, `Jam ${id}`, `2027021${i}`));
+      const shown = await show(...moved, ...remaining);
+      const left = shown.filter((event) => event.startsWith("2027-01-10"));
+      assert.equal(left.length, when === "first" ? remaining.length : 0);
+      assert.equal(shown.length - left.length, moved.length);
+      await site.advance(MINUTE);
+    }
+    await checkRestoring();
+  });
+}
+
+test("an event isn't reused if we don't know that it was planned", async () => {
+  // It's in the feed's first copy, but had already started.
+  const copy = make("s2", "Copy of: Jam", "20261210");
+  await show(make("s1", "Jam", "20261210"));
+  await site.advance(DAY);
+  const moved = make("s1", "Next jam", "20270320");
+  assert.deepEqual(await show(moved, copy), ["2027-03-20T19:00 Next jam"]);
+  await checkRestoring();
+});
+
+test("a restored site still knows which events were planned", async () => {
+  await show(workshop);
+  await goTo("2027-01-12T12:00:00");
+  await show(workshop);
+  await checkRestoring();
+  await site.advance(DAY);
+  const copy = make("s2", "Copy of: Workshop", "20270109");
+  assert.deepEqual(await show(nextWorkshop, copy), [happened, next]);
+});

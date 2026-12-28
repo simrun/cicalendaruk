@@ -103,4 +103,29 @@ export const upgrades: string[] = [
   -- 1 if it was added to its feed after it started. See bookwhen.ts.
   ALTER TABLE events ADD late INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- These all reduce how many rows we write.
+  DROP TABLE todo_events;
+  DROP TABLE todo_outputs;
+  DROP INDEX events_by_state;
+  ALTER TABLE feeds DROP COLUMN attempted_at;
+  -- Which of its outputs to build next, or null if they're up to date.
+  ALTER TABLE feeds ADD next_output INTEGER;
+  -- The same, but without AUTOINCREMENT, which writes another row.
+  CREATE TABLE new_outbox (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    feed TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    change TEXT NOT NULL,
+    ics TEXT
+  );
+  INSERT INTO new_outbox SELECT * FROM outbox;
+  DROP TABLE outbox;
+  ALTER TABLE new_outbox RENAME TO outbox;
+  -- 1 if we know that it was added to its feed before it started.
+  ALTER TABLE events ADD early INTEGER NOT NULL DEFAULT 0;
+  UPDATE events SET early = 1 WHERE last_start > unixepoch() * 1000;
+  `,
 ];

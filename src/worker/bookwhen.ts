@@ -27,8 +27,11 @@ export function parseId(
 }
 
 export interface Comparison {
-  /** Events that have left the feed, and whether they were late. */
-  vanished: Map<string, { late: boolean }>;
+  /**
+   * Events that have left the feed. They're `early` if we know that they were
+   * added before they started. If they aren't `late` either, we don't know.
+   */
+  vanished: Map<string, { late: boolean; early: boolean }>;
   /** When an event that vanished was due to finish. */
   endOf: (uid: string) => number;
   /** IDs that we've never had, or that were removed. */
@@ -58,15 +61,18 @@ export function compareCopies({
   copyAt,
 }: Comparison): Record<"late" | "replaced" | "reused", Set<string>> {
   const oldVersions = Map.groupBy(
-    [...vanished].flatMap(([uid, { late }]) => {
+    [...vanished].flatMap(([uid, when]) => {
       const id = parseId(uid);
-      return id ? [{ uid, late, ...id }] : [];
+      return id ? [{ uid, ...when, ...id }] : [];
     }),
     ({ series }) => series,
   );
   const late = new Set<string>();
   const replaced = new Set<string>();
-  const moved = new Map<string, { series: string; start: number }>();
+  const moved = new Map<
+    string,
+    { series: string; start: number; early: boolean }
+  >();
   for (const uid of added) {
     const id = parseId(uid);
     if (!id) continue;
@@ -90,7 +96,9 @@ export function compareCopies({
   // it was probably postponed.
   const reused = new Set<string>();
   for (const [uid, old] of moved) {
-    if (replaced.has(uid)) continue;
+    // Copies are often dated about now, so might be copies of each other. But
+    // they start before they're created, so they're never early.
+    if (replaced.has(uid) || !old.early) continue;
     const hasCopy = [...added, ...others].some((other) => {
       const id = parseId(other);
       return (

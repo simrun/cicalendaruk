@@ -118,6 +118,8 @@ test("past events can be imported, but only with the token", async () => {
     past("s1-20261209190000"),
   ]);
   assert.deepEqual(await again.json(), { added: 1 });
+  // It waits in case there are more to import.
+  await site.finishWork();
   assert.deepEqual(await site.shown("london"), [
     "2024-06-01T19:00:00 Past",
     "2024-06-01T19:00:00 Past",
@@ -307,6 +309,7 @@ test("events imported by mistake can be removed, but not others", async () => {
   site.feeds.events.set(feed, [stays]);
   await site.events("brighton", "LHR");
   await post("/admin/import", [past("Mistake"), past("Fine")]);
+  await site.finishWork();
   assert.equal((await site.shown("brighton")).length, 4);
 
   const uids = ["Mistake", expires.uid, stays.uid, "unknown"];

@@ -1,9 +1,12 @@
-// Stops one site's settings from being deployed to the other's Worker. Wrangler
-// runs this before it builds, because of "build" in wrangler.jsonc.
+// Wrangler runs this before it builds the Worker, because of "build" in
+// wrangler.jsonc. First, it stops one site's settings from being deployed to the
+// other's Worker.
 //
 // Workers Builds replaces the name in wrangler.jsonc with that of the Worker
 // that it's building. So if production's build left out `--env production`, it
 // would give production staging's history database.
+import { writeCodeHash } from "./hash-worker.ts";
+
 const settings = process.argv[2];
 const { WRANGLER_CI_OVERRIDE_NAME, WRANGLER_COMMAND, WORKERS_CI_BRANCH } =
   process.env;
@@ -25,3 +28,6 @@ if (
   );
   process.exit(1);
 }
+
+// This also happens in build.ts, but that might not have run since a change.
+await writeCodeHash();

@@ -13,7 +13,6 @@
     "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CalendarStore"] }],
-  "version_metadata": { "binding": "VERSION" },
   "d1_databases": [
     {
       "binding": "HISTORY",

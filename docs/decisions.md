@@ -360,14 +360,24 @@ Emails come from `alerts.cicalendar.uk`, so that the rules for alerts don't cove
 
 Bookwhen events can be duplicated long after they happened, and those copies looked like events that had expired. The [spec](spec.md#copied-and-moved-bookwhen-events) has the rules, the reasons for them, and what we rejected.
 
-John asked for outages not to make events late, and for the rules to be documented. John also pointed out that events are sometimes only postponed in Bookwhen after their original date, so a moved event is only kept on its old date if there's a copy there, or it's over 30 days old.
+John asked for outages not to make events late, and for the rules to be documented. John also pointed out that events are sometimes only postponed in Bookwhen after their original date, so a moved event is only kept on its old date if there's a copy there, or it's over 30 days old. The design session then noticed that organisers often make several copies in the same hour, which would look like copies of each other, so we also need to have seen the event before it started.
 
 Claude chose to record `added late` in the history, and to go by when we notice a move if an outage hides when it happened.
 
-## 57. Only write what a deployment changes
+## 57. Write fewer rows to the Durable Object
 
-28 December 2026 · The design session found the problem; Claude chose the fix · not yet reviewed
+28 December 2026 · The design session found the problem, and John asked for it to be reduced further; Claude chose how · not yet reviewed
 
-Each deployment wrote about 3,600 Durable Object rows, and 67,029 were written on one day of testing. The free limit is 100,000 a day for the whole account, so staging could have stopped the live site from working.
+Cloudflare's free plan allows 100,000 rows to be written a day, across the whole account. Each deployment to staging wrote about 3,600, so a busy day there could have stopped the live site from showing events.
 
-We still process everything after each deployment, because that costs little and can't be forgotten. Skipping it when a hash of the code hasn't changed would save a little more, but needs an extra build step that has to be right.
+A deployment used to process every event again, in case the code had changed. That was three writes per event: marking it as needing work, saving its result, and unmarking it. Claude's first fix only saved results that were different, which cut an unchanged deployment to about 180 rows, but not to none. It still saved its position after every 10 events and every output, so that it could continue if Cloudflare stopped it.
+
+Now it skips all of that if the Worker's code is the same, by comparing a hash of it. The hash covers everything in the Worker, so there's no list of files to forget, and the Worker can't be built without it. If the code did change, it still processes everything and saves its position.
+
+Other changes also reduce writes:
+
+- **Refreshing an unchanged feed writes 1 row, not 3.** When we last asked for a feed is only kept in memory. Losing it might cause an extra fetch.
+- **Adding events writes about 4 rows each, not 10–15.** Events are processed as they're saved, and an import rebuilds outputs once at the end. The cost is that a large change which is stopped partway needs another fetch to finish.
+- **Editing an event writes about 16, not 60.** Each feed has one number saying which output to build next, instead of a row for each output.
+
+The [spec](spec.md#free-plan-limits) has the current figures.

@@ -14,6 +14,7 @@ import {
 } from "../config.ts";
 import type { RegionEvents } from "../api.ts";
 import { describeSite } from "./alerts.ts";
+import { codeHash } from "./code-hash.js";
 import { compareCopies, findCopies, parseId } from "./bookwhen.ts";
 import type { Env } from "./env.ts";
 import {
@@ -65,8 +66,10 @@ const HORIZON = 396 * DAY; // 13 months
 // partway, an alarm continues from the last step that was saved. The clock
 // doesn't advance while code is running, so we count steps instead of time.
 const EVENTS_PER_STEP = 10;
-const CHANGES_PER_STEP = 40;
 const STEPS_PER_RUN = 40;
+
+/** During an import, wait this long for more before rebuilding any outputs. */
+const IMPORT_PAUSE = 5 * SECOND;
 
 /** Rows can't exceed 2 MB, and a character can take up to 3 bytes. */
 const MAX_CHUNK = 600_000;
@@ -80,7 +83,8 @@ type FeedRow = {
   checked_at: number | null;
   /** The same, but for the events that we send, which take time to prepare. */
   shown_at: number | null;
-  attempted_at: number;
+  /** Which of its outputs to build next, or null if they're up to date. */
+  next_output: number | null;
   created_at: number;
   empty_since: number | null;
   /** 1 while saving changes, so that nobody sees half of them. */
@@ -96,31 +100,22 @@ type EventRow = {
   state: State;
 };
 
-type OutputRow = {
-  region: RegionName;
-  feed: FeedName;
-  format: Format;
-  state: State;
-};
+type Output = { region: RegionName; feed: FeedName; format: Format };
 
-const allOutputs: OutputRow[] = regionNames.flatMap((region) =>
+const allOutputs: Output[] = regionNames.flatMap((region) =>
   regionConfig[region].feeds.flatMap(({ feed }) =>
-    (["json", "ics"] as const).flatMap((format) =>
-      (["past", "live"] as const).map((state) => ({
-        region,
-        feed,
-        format,
-        state,
-      })),
-    ),
+    (["json", "ics"] as const).map((format) => ({ region, feed, format })),
   ),
 );
 
-/** The next event or output to process again. Events come first. */
-type Position =
-  | { afterFeed: string; afterUid: string }
-  /** An index into allOutputs. */
-  | { output: number };
+/** An event's columns that are worked out from its text. */
+type Processed = {
+  json: string;
+  subscription_ics: string;
+  hidden_in: string;
+  last_start: number;
+  continues: number;
+};
 
 /**
  * Holds every event, and decides what to refresh and when. There is only one,
@@ -133,6 +128,11 @@ export class CalendarStore extends DurableObject<Env> {
   /** Makes jobs that wait for storage run one at a time. */
   #lastJob: Promise<unknown> = Promise.resolve();
   #historyReady = false;
+  /**
+   * When we last asked a Worker to fetch each feed. This isn't saved, since it
+   * only matters for a few seconds. Losing it might cause an extra fetch.
+   */
+  #attemptedAt = new Map<FeedName, number>();
   /** Whether an alarm has started, but is waiting for another job. */
   #alarmIsWaiting = false;
 
@@ -297,27 +297,20 @@ export class CalendarStore extends DurableObject<Env> {
       .exec<{ name: FeedName }>(
         `SELECT name FROM feeds
           WHERE name IN (SELECT value FROM json_each(?))
-            AND attempted_at <= ?
             AND (checked_at IS NULL OR checked_at <= ?)
             AND name NOT IN
               (SELECT feed FROM failures WHERE location = ? AND until > ?)
           ORDER BY checked_at`,
         JSON.stringify(candidates),
-        now - MIN_INTERVAL,
         now - maxAge,
         location,
         now,
       )
       .toArray()
       .map(({ name }) => name)
+      .filter((name) => this.#lastAttempt(name) <= now - MIN_INTERVAL)
       .slice(0, limit);
-    for (const name of chosen) {
-      this.#sql.exec(
-        "UPDATE feeds SET attempted_at = ? WHERE name = ?",
-        now,
-        name,
-      );
-    }
+    for (const name of chosen) this.#attemptedAt.set(name, now);
     return { chosen, startedAt: now };
   }
 
@@ -327,12 +320,16 @@ export class CalendarStore extends DurableObject<Env> {
    */
   isRefreshing(candidates: FeedName[]): boolean {
     return candidates.some((name) => {
-      const { attempted_at, shown_at } = this.#feed(name);
+      const attemptedAt = this.#lastAttempt(name);
       return (
-        attempted_at > this.now() - FETCH_TIMEOUT &&
-        attempted_at > (shown_at ?? 0)
+        attemptedAt > this.now() - FETCH_TIMEOUT &&
+        attemptedAt > (this.#feed(name).shown_at ?? 0)
       );
     });
+  }
+
+  #lastAttempt(feed: FeedName): number {
+    return this.#attemptedAt.get(feed) ?? 0;
   }
 
   /** Also for when saving fails. Lets another location try straight away. */
@@ -343,7 +340,7 @@ export class CalendarStore extends DurableObject<Env> {
       feed,
       this.now() + BLOCKED_FOR,
     );
-    this.#sql.exec("UPDATE feeds SET attempted_at = 0 WHERE name = ?", feed);
+    this.#attemptedAt.delete(feed);
   }
 
   /**
@@ -390,20 +387,22 @@ export class CalendarStore extends DurableObject<Env> {
 
     const added: string[] = [];
     const changed: string[] = [];
-    const missing = new Map<string, { late: boolean }>();
+    const missing = new Map<string, { late: boolean; early: boolean }>();
     const known = new Map<string, { late: boolean }>();
     for (const row of this.#sql.exec<{
       uid: string;
       ics: string;
       late: number;
+      early: number;
     }>(
-      "SELECT uid, ics, late FROM events WHERE feed = ? AND state = 'live'",
+      "SELECT uid, ics, late, early FROM events WHERE feed = ? AND state = 'live'",
       feed,
     )) {
       known.set(row.uid, { late: !!row.late });
       const ics = events.get(row.uid);
-      if (ics === undefined) missing.set(row.uid, { late: !!row.late });
-      else if (ics !== row.ics) changed.push(row.uid);
+      if (ics === undefined) {
+        missing.set(row.uid, { late: !!row.late, early: !!row.early });
+      } else if (ics !== row.ics) changed.push(row.uid);
     }
     for (const uid of events.keys()) if (!known.has(uid)) added.push(uid);
 
@@ -500,7 +499,7 @@ export class CalendarStore extends DurableObject<Env> {
       ...expired.map((uid) => [uid, "expired"] as const),
       ...removed.map((uid) => [uid, "removed"] as const),
     ];
-    if (changes.length > CHANGES_PER_STEP) {
+    if (changes.length > EVENTS_PER_STEP) {
       this.#sql.exec("UPDATE feeds SET saving = 1 WHERE name = ?", feed);
     }
     // Save both versions of an event that moved together. Otherwise, if we were
@@ -511,7 +510,7 @@ export class CalendarStore extends DurableObject<Env> {
     for (const group of groups.values()) {
       step.push(...group);
       left -= group.length;
-      if (step.length < CHANGES_PER_STEP && left > 0) continue;
+      if (step.length < EVENTS_PER_STEP && left > 0) continue;
       const current = step;
       this.ctx.storage.transactionSync(() => {
         for (const [uid, change] of current) {
@@ -522,26 +521,22 @@ export class CalendarStore extends DurableObject<Env> {
       // If we're stopped after this, the next refresh finds the other changes.
       if (left > 0) await this.#stepSaved();
     }
-    this.ctx.storage.transactionSync(() => {
-      this.#sql.exec(
-        `UPDATE feeds SET checked_at = ?, empty_since = ?, saving = 0,
-          time_zones = ? WHERE name = ?`,
-        startedAt,
-        emptySince,
-        // Keep old ones, for events that we still have but the feed doesn't.
-        JSON.stringify({ ...JSON.parse(previous.time_zones), ...timeZones }),
-        feed,
-      );
-      if (changes.length || previous.checked_at === null) {
-        // When an event moves between these, add it before removing it.
-        this.#queueOutputs(
-          feed,
-          returned.size > 0 ? ["live", "past"] : ["past", "live"],
-        );
-      }
-      this.#updateShownAt(feed);
-      this.#resolve(`stale:${feed}`);
-    });
+    const hasChanged =
+      changes.length > 0 || previous.checked_at === null || previous.saving;
+    this.#sql.exec(
+      `UPDATE feeds SET checked_at = ?1, empty_since = ?2, saving = 0,
+        time_zones = ?3,
+        shown_at = iif(?4 OR next_output IS NOT NULL, shown_at, ?1),
+        next_output = iif(?4, 0, next_output)
+        WHERE name = ?5`,
+      startedAt,
+      emptySince,
+      // Keep old ones, for events that we still have but the feed doesn't.
+      JSON.stringify({ ...JSON.parse(previous.time_zones), ...timeZones }),
+      Number(hasChanged),
+      feed,
+    );
+    this.#resolve(`stale:${feed}`);
     console.log({
       message: "Saved feed",
       feed,
@@ -566,11 +561,6 @@ export class CalendarStore extends DurableObject<Env> {
         feed,
         uid,
       );
-      this.#sql.exec(
-        "DELETE FROM todo_events WHERE feed = ? AND uid = ?",
-        feed,
-        uid,
-      );
     } else if (change === "expired") {
       this.#sql.exec(
         "UPDATE events SET state = 'past' WHERE feed = ? AND uid = ?",
@@ -578,14 +568,16 @@ export class CalendarStore extends DurableObject<Env> {
         uid,
       );
     } else {
-      this.#putEvent(
+      const start = parseId(uid)?.start ?? 0;
+      this.#putEvent({
         feed,
         uid,
-        ics!,
-        now,
-        change === "imported" ? "past" : "live",
-        change === "added late",
-      );
+        ics: ics!,
+        changedAt: now,
+        state: change === "imported" ? "past" : "live",
+        late: change === "added late",
+        early: change === "added" && now < start,
+      });
     }
     this.#addToOutbox({
       id: crypto.randomUUID(),
@@ -597,31 +589,43 @@ export class CalendarStore extends DurableObject<Env> {
     });
   }
 
-  #putEvent(
-    feed: FeedName,
-    uid: string,
-    ics: string,
-    changedAt: number,
-    state: State,
-    /** Only used if we don't have it yet. */
-    late: boolean,
-  ): void {
+  /** Doesn't change whether an event that we already have is late or early. */
+  #putEvent(event: {
+    feed: FeedName;
+    uid: string;
+    ics: string;
+    changedAt: number;
+    state: State;
+    late: boolean;
+    early: boolean;
+  }): void {
+    const { feed, uid, ics, changedAt, state, late, early } = event;
+    const processed = this.#process(feed, uid, ics, changedAt);
     this.#sql.exec(
-      `INSERT INTO events (feed, uid, ics, changed_at, state, late)
-        VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO events (feed, uid, ics, changed_at, state, late, early,
+          json, subscription_ics, hidden_in, last_start, continues)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT DO UPDATE SET ics = excluded.ics,
-          changed_at = excluded.changed_at, state = excluded.state`,
+          changed_at = excluded.changed_at, state = excluded.state,
+          -- If it can't be read, carry on showing the previous version.
+          json = coalesce(excluded.json, json),
+          subscription_ics =
+            coalesce(excluded.subscription_ics, subscription_ics),
+          hidden_in = coalesce(excluded.hidden_in, hidden_in),
+          last_start = coalesce(excluded.last_start, last_start),
+          continues = coalesce(excluded.continues, continues)`,
       feed,
       uid,
       ics,
       changedAt,
       state,
       Number(late),
-    );
-    this.#sql.exec(
-      "INSERT OR IGNORE INTO todo_events (feed, uid) VALUES (?, ?)",
-      feed,
-      uid,
+      Number(early),
+      processed?.json ?? null,
+      processed?.subscription_ics ?? null,
+      processed?.hidden_in ?? null,
+      processed?.last_start ?? null,
+      processed?.continues ?? null,
     );
   }
 
@@ -655,24 +659,17 @@ export class CalendarStore extends DurableObject<Env> {
       .map(({ uid }) => uid);
   }
 
-  /** When an event's last date starts, even if we haven't processed it yet. */
+  /** When an event's last date starts, or Infinity if it can't be read. */
   #lastStart(feed: FeedName, uid: string): number {
-    const { last_start, todo } = this.#sql
-      .exec<{ last_start: number | null; todo: number }>(
-        `SELECT last_start, EXISTS (SELECT 1 FROM todo_events AS todo
-            WHERE todo.feed = events.feed AND todo.uid = events.uid) AS todo
-          FROM events WHERE feed = ? AND uid = ?`,
-        feed,
-        uid,
-      )
-      .one();
-    if (last_start !== null && !todo) return last_start;
-    try {
-      const ics = this.#ics(feed, uid);
-      return processEvent(ics, feed, 0, this.#horizon()).lastStart;
-    } catch {
-      return Infinity;
-    }
+    return (
+      this.#sql
+        .exec<{ last_start: number | null }>(
+          "SELECT last_start FROM events WHERE feed = ? AND uid = ?",
+          feed,
+          uid,
+        )
+        .one().last_start ?? Infinity
+    );
   }
 
   #ics(feed: FeedName, uid: string): string {
@@ -716,11 +713,11 @@ export class CalendarStore extends DurableObject<Env> {
           if (exists) continue;
           this.#apply(feed, uid, "imported", ics, this.now());
           // A live event might now be hidden for being a copy of it.
-          this.#queueOutputs(feed, ["past", "live"]);
+          this.#outputsChanged(feed);
           added++;
         }
       });
-      await this.#work();
+      await this.#workAfterImport();
       return added;
     });
   }
@@ -738,11 +735,11 @@ export class CalendarStore extends DurableObject<Env> {
           const { feed, uid, change } = group.at(-1)!;
           if (change !== "imported") continue;
           this.#apply(feed as FeedName, uid, "removed", null, this.now());
-          this.#queueOutputs(feed as FeedName, ["past", "live"]);
+          this.#outputsChanged(feed as FeedName);
           removed++;
         }
       });
-      await this.#work();
+      await this.#workAfterImport();
       return removed;
     });
   }
@@ -770,7 +767,7 @@ export class CalendarStore extends DurableObject<Env> {
         }
         for (const row of newRows) this.#addToOutbox(row);
       });
-      await this.#work();
+      await this.#workAfterImport();
       return restored;
     });
   }
@@ -810,35 +807,38 @@ export class CalendarStore extends DurableObject<Env> {
     const changedAt = Date.parse(source.at);
 
     const [ours] = this.#sql
-      .exec<EventRow & { late: number }>(
+      .exec<EventRow & { late: number; early: number }>(
         "SELECT * FROM events WHERE feed = ? AND uid = ?",
         feed,
         last.uid,
       )
       .toArray();
-    if (ours && ours.late !== Number(wasLate(rows))) {
+    const { late, early } = whenAdded(rows);
+    if (ours && (!!ours.late !== late || !!ours.early !== early)) {
       this.#sql.exec(
-        "UPDATE events SET late = ? WHERE feed = ? AND uid = ?",
-        Number(wasLate(rows)),
+        "UPDATE events SET late = ?, early = ? WHERE feed = ? AND uid = ?",
+        Number(late),
+        Number(early),
         feed,
         last.uid,
       );
-      this.#queueOutputs(feed, ["past", "live"]);
+      this.#outputsChanged(feed);
     }
     // If it's the same, only the time that it last changed needs restoring.
     const isSame = ours?.ics === source.ics && changedAt < ours.changed_at;
     if (ours && !isSame) return false;
 
     const isPast = last.change === "expired" || last.change === "imported";
-    this.#putEvent(
+    this.#putEvent({
       feed,
-      last.uid,
-      source.ics!,
+      uid: last.uid,
+      ics: source.ics!,
       changedAt,
-      ours?.state ?? (isPast ? "past" : "live"),
-      wasLate(rows),
-    );
-    this.#queueOutputs(feed, ["past", "live"]);
+      state: ours?.state ?? (isPast ? "past" : "live"),
+      late,
+      early,
+    });
+    this.#outputsChanged(feed);
     return !ours;
   }
 
@@ -850,116 +850,49 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   /**
-   * Processes everything again after each deployment, in case the code, the
-   * filters or the regions changed. Deployments are frequent, and changing a
-   * secret counts as one, so this must only write what's different. Every site
-   * in the account shares a daily limit on rows written.
+   * If a deployment changed the Worker's code, processes everything again, as
+   * the results might be different.
    */
   #startVersion(): void {
-    const version = this.env.VERSION.id;
-    if (this.#getMeta("version") === version) return;
+    if (this.#getMeta("version") === codeHash) return;
     this.ctx.storage.transactionSync(() => {
-      this.#setPosition({ afterFeed: "", afterUid: "" });
+      this.#setPosition({ feed: "", uid: "" });
       this.#sql.exec(
         `DELETE FROM outputs WHERE region || ' ' || feed NOT IN
           (SELECT value FROM json_each(?))`,
         JSON.stringify(
-          regionNames.flatMap((region) =>
-            regionConfig[region].feeds.map(({ feed }) => `${region} ${feed}`),
-          ),
+          allOutputs.map(({ region, feed }) => `${region} ${feed}`),
         ),
       );
-      // A new region can't be shown until it has these, so put them first.
+      // The list of outputs might have changed.
+      this.#sql.exec(
+        "UPDATE feeds SET next_output = 0 WHERE next_output IS NOT NULL",
+      );
+      // A new region can't be shown until it has these.
       for (const { region, feed, format } of allOutputs) {
         const isMissing = this.#output(region, feed, format).body === undefined;
         if (isMissing && this.#feed(feed).checked_at !== null) {
-          this.#queueOutputs(feed, ["past", "live"]);
+          this.#outputsChanged(feed);
         }
       }
-      this.#setMeta("version", version);
+      this.#setMeta("version", codeHash);
     });
   }
 
-  /** How far we've got with processing everything again, if we haven't finished. */
-  #position(): Position | undefined {
+  /** The last event that was processed again, if there are more to do. */
+  #position(): { feed: string; uid: string } | undefined {
     const position = this.#getMeta("position");
-    return position ? (JSON.parse(position) as Position) : undefined;
+    return position ? JSON.parse(position) : undefined;
   }
 
-  #setPosition(position: Position | null): void {
+  #setPosition(position: { feed: string; uid: string } | null): void {
     this.#setMeta("position", position ? JSON.stringify(position) : "");
   }
 
-  /** Processes some more events again, or undefined if there are none left. */
-  #eventsAgain(): (() => void) | undefined {
-    const position = this.#position();
-    if (!position || "output" in position) return;
-    const rows = this.#sql
-      .exec<EventRow>(
-        `SELECT feed, uid, ics, changed_at, state FROM events
-          WHERE (feed, uid) > (?, ?) ORDER BY feed, uid LIMIT ?`,
-        position.afterFeed,
-        position.afterUid,
-        EVENTS_PER_STEP,
-      )
-      .toArray();
-    return () =>
-      this.ctx.storage.transactionSync(() => {
-        for (const row of rows) this.#processEvent(row);
-        const last = rows.at(-1);
-        this.#setPosition(
-          last ? { afterFeed: last.feed, afterUid: last.uid } : { output: 0 },
-        );
-      });
-  }
-
-  /** Builds another output again, or undefined if there are none left. */
-  #outputAgain(): (() => void | Promise<void>) | undefined {
-    const position = this.#position();
-    if (!position || !("output" in position)) return;
-    const index = allOutputs.findIndex(
-      ({ feed }, i) =>
-        i >= position.output && this.#feed(feed).checked_at !== null,
-    );
-    if (index < 0) return () => this.#setPosition(null);
-    const output = allOutputs[index];
-    const next = { output: index + 1 };
-    if (this.#feed(output.feed).saving) {
-      // Its changes aren't all ready, so leave this until they are.
-      return () =>
-        this.ctx.storage.transactionSync(() => {
-          this.#queueOutputs(output.feed, ["past", "live"]);
-          this.#setPosition(next);
-        });
-    }
-    return () => this.#buildOutput(output, next);
-  }
-
-  #queueOutputs(feed: FeedName, states: State[]): void {
-    for (const state of states) {
-      for (const region of regionNames) {
-        if (!regionConfig[region].feeds.some((f) => f.feed === feed)) continue;
-        for (const format of ["json", "ics"] satisfies Format[]) {
-          this.#sql.exec(
-            `INSERT OR IGNORE INTO todo_outputs (region, feed, format, state)
-              VALUES (?, ?, ?, ?)`,
-            region,
-            feed,
-            format,
-            state,
-          );
-        }
-      }
-    }
-  }
-
-  /** Call this whenever a feed might have nothing left to prepare. */
-  #updateShownAt(feed: FeedName): void {
+  /** Rebuilds a feed's outputs. This only writes any that are different. */
+  #outputsChanged(feed: FeedName): void {
     this.#sql.exec(
-      `UPDATE feeds SET shown_at = checked_at WHERE name = ? AND NOT saving
-        AND shown_at IS NOT checked_at
-        AND NOT EXISTS (SELECT 1 FROM todo_events WHERE feed = feeds.name)
-        AND NOT EXISTS (SELECT 1 FROM todo_outputs WHERE feed = feeds.name)`,
+      "UPDATE feeds SET next_output = 0 WHERE name = ? AND next_output IS NOT 0",
       feed,
     );
   }
@@ -979,6 +912,11 @@ export class CalendarStore extends DurableObject<Env> {
     await this.#scheduleAlarm();
   }
 
+  /** Imports come in many small requests, so only rebuild outputs at the end. */
+  async #workAfterImport(): Promise<void> {
+    await this.#setAlarm(Date.now() + IMPORT_PAUSE);
+  }
+
   async #stepSaved(): Promise<void> {
     // Without this, writes would be saved together at the end.
     await this.ctx.storage.sync();
@@ -986,44 +924,71 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   #nextStep(): (() => void | Promise<void>) | undefined {
-    const events = this.#sql
+    const position = this.#position();
+    if (position) return () => this.#processMoreAgain(position);
+
+    // Don't replace what we have until all of a feed's changes are ready.
+    const [feed] = this.#sql
+      .exec<FeedRow>(
+        "SELECT * FROM feeds WHERE next_output IS NOT NULL AND NOT saving LIMIT 1",
+      )
+      .toArray();
+    if (feed) return () => this.#buildOutput(feed.name, feed.next_output!);
+  }
+
+  /** Processes the next few events again, or the outputs if none are left. */
+  #processMoreAgain(after: { feed: string; uid: string }): void {
+    const rows = this.#sql
       .exec<EventRow>(
-        `SELECT events.feed, events.uid, ics, changed_at, events.state
-          FROM (SELECT * FROM todo_events LIMIT ?) JOIN events USING (feed, uid)`,
+        `SELECT feed, uid, ics, changed_at, state FROM events
+          WHERE (feed, uid) > (?, ?) ORDER BY feed, uid LIMIT ?`,
+        after.feed,
+        after.uid,
         EVENTS_PER_STEP,
       )
       .toArray();
-    if (events.length) return () => this.#processNewEvents(events);
-    const eventsAgain = this.#eventsAgain();
-    if (eventsAgain) return eventsAgain;
-
-    // Don't replace what we have until all of a feed's changes are ready.
-    const [output] = this.#sql
-      .exec<OutputRow>(
-        `SELECT region, feed, format, state FROM todo_outputs
-          JOIN feeds ON feeds.name = feed WHERE NOT saving ORDER BY id LIMIT 1`,
-      )
-      .toArray();
-    if (output) return () => this.#buildOutput(output);
-    return this.#outputAgain();
-  }
-
-  #processNewEvents(rows: EventRow[]): void {
     this.ctx.storage.transactionSync(() => {
-      for (const row of rows) {
-        this.#processEvent(row);
-        this.#sql.exec(
-          "DELETE FROM todo_events WHERE feed = ? AND uid = ?",
-          row.feed,
-          row.uid,
-        );
-      }
+      for (const row of rows) this.#processAgain(row);
+      const last = rows.at(-1);
+      this.#setPosition(last ? { feed: last.feed, uid: last.uid } : null);
+      if (last) return;
+      this.#sql.exec(
+        `UPDATE feeds SET next_output = 0
+          WHERE checked_at IS NOT NULL AND next_output IS NOT 0`,
+      );
     });
   }
 
-  #processEvent({ feed, uid, ics, changed_at }: EventRow): void {
+  /** Returns whether the result was different. */
+  #processAgain({ feed, uid, ics, changed_at }: EventRow): boolean {
+    const processed = this.#process(feed, uid, ics, changed_at);
+    if (!processed) return false;
+    const { rowsWritten } = this.#sql.exec(
+      `UPDATE events SET json = ?1, subscription_ics = ?2, hidden_in = ?3,
+          last_start = ?4, continues = ?5
+        WHERE feed = ?6 AND uid = ?7
+          AND (json, subscription_ics, hidden_in, last_start, continues)
+            IS NOT (?1, ?2, ?3, ?4, ?5)`,
+      processed.json,
+      processed.subscription_ics,
+      processed.hidden_in,
+      processed.last_start,
+      processed.continues,
+      feed,
+      uid,
+    );
+    return rowsWritten > 0;
+  }
+
+  /** Returns undefined, and tells the maintainers, if it can't be read. */
+  #process(
+    feed: FeedName,
+    uid: string,
+    ics: string,
+    changedAt: number,
+  ): Processed | undefined {
     try {
-      const result = processEvent(ics, feed, changed_at, this.#horizon());
+      const result = processEvent(ics, feed, changedAt, this.#horizon());
       const isCopy = isUnfinishedCopy(feed, result.event.title);
       const hiddenIn = regionNames.filter(
         (region) =>
@@ -1032,22 +997,15 @@ export class CalendarStore extends DurableObject<Env> {
             (f) => f.feed === feed && f.filter && !f.filter(result.event),
           ),
       );
-      this.#sql.exec(
-        `UPDATE events SET json = ?1, subscription_ics = ?2, hidden_in = ?3,
-              last_start = ?4, continues = ?5 WHERE feed = ?6 AND uid = ?7
-              AND (json, subscription_ics, hidden_in, last_start, continues)
-                IS NOT (?1, ?2, ?3, ?4, ?5)`,
+      return {
         // Without the [], ready to join to others.
-        JSON.stringify(result.occurrences).slice(1, -1),
-        result.ics,
-        JSON.stringify(hiddenIn),
-        result.lastStart,
-        Number(result.continues),
-        feed,
-        uid,
-      );
+        json: JSON.stringify(result.occurrences).slice(1, -1),
+        subscription_ics: result.ics,
+        hidden_in: JSON.stringify(hiddenIn),
+        last_start: result.lastStart,
+        continues: Number(result.continues),
+      };
     } catch (error) {
-      // Carry on showing the previous version, if there is one.
       console.error("Couldn't process an event", feed, uid, error);
       this.#raise(
         `unreadable:${feed}:${uid}`,
@@ -1057,11 +1015,58 @@ export class CalendarStore extends DurableObject<Env> {
     }
   }
 
-  /** @param position Where we'll have got to with processing everything again. */
-  async #buildOutput(
-    { region, feed, format, state }: OutputRow,
-    position?: Position,
-  ): Promise<void> {
+  async #buildOutput(feed: FeedName, index: number): Promise<void> {
+    const outputs = allOutputs.filter((output) => output.feed === feed);
+    const output = outputs[index];
+    // Replace both at once, so that an event which moves between them doesn't
+    // disappear or appear twice.
+    const chunks = output
+      ? await Promise.all([
+          this.#joinEvents(output, "past"),
+          this.#joinEvents(output, "live"),
+        ])
+      : [];
+    this.ctx.storage.transactionSync(() => {
+      for (const chunk of chunks.flat()) {
+        this.#sql.exec(
+          `INSERT INTO outputs (region, feed, format, state, chunk, body, hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO UPDATE SET body = excluded.body, hash = excluded.hash
+              WHERE hash IS NOT excluded.hash`,
+          output.region,
+          feed,
+          output.format,
+          chunk.state,
+          chunk.index,
+          chunk.body,
+          chunk.hash,
+        );
+      }
+      for (const { length, [0]: first } of chunks) {
+        this.#sql.exec(
+          `DELETE FROM outputs WHERE region = ? AND feed = ? AND format = ?
+            AND state = ? AND chunk >= ?`,
+          output.region,
+          feed,
+          output.format,
+          first.state,
+          length,
+        );
+      }
+      this.#sql.exec(
+        `UPDATE feeds SET next_output = ?1,
+          shown_at = iif(?1 IS NULL, checked_at, shown_at) WHERE name = ?2`,
+        index + 1 < outputs.length ? index + 1 : null,
+        feed,
+      );
+    });
+  }
+
+  /** Joins a feed's events, split so that each part fits in a row. */
+  #joinEvents(
+    { region, feed, format }: Output,
+    state: State,
+  ): Promise<{ state: State; index: number; body: string; hash: string }[]> {
     const column = format === "json" ? "json" : "subscription_ics";
     const late = this.#sql
       .exec<{ uid: string }>(
@@ -1101,54 +1106,14 @@ export class CalendarStore extends DurableObject<Env> {
       length += part.length;
     }
     chunks.push(current.join(separator));
-
-    const hashes = await Promise.all(chunks.map(hash));
-    const previous = this.#sql
-      .exec<{ hash: string }>(
-        `SELECT hash FROM outputs WHERE region = ? AND feed = ? AND format = ?
-          AND state = ? ORDER BY chunk`,
-        region,
-        feed,
-        format,
+    return Promise.all(
+      chunks.map(async (body, index) => ({
         state,
-      )
-      .toArray()
-      .map((row) => row.hash);
-    const isSame = previous.join() === hashes.join();
-    this.ctx.storage.transactionSync(() => {
-      if (!isSame) {
-        this.#sql.exec(
-          `DELETE FROM outputs WHERE region = ? AND feed = ? AND format = ?
-            AND state = ?`,
-          region,
-          feed,
-          format,
-          state,
-        );
-        chunks.forEach((body, i) =>
-          this.#sql.exec(
-            "INSERT INTO outputs VALUES (?, ?, ?, ?, ?, ?, ?)",
-            region,
-            feed,
-            format,
-            state,
-            i,
-            body,
-            hashes[i],
-          ),
-        );
-      }
-      this.#sql.exec(
-        `DELETE FROM todo_outputs WHERE region = ? AND feed = ? AND format = ?
-          AND state = ?`,
-        region,
-        feed,
-        format,
-        state,
-      );
-      if (position) this.#setPosition(position);
-      this.#updateShownAt(feed);
-    });
+        index,
+        body,
+        hash: await hash(body),
+      })),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1162,26 +1127,19 @@ export class CalendarStore extends DurableObject<Env> {
 
       const today = new Date(now).toISOString().slice(0, 10);
       if (this.#getMeta("day") !== today) {
-        this.ctx.storage.transactionSync(() => {
-          // Show another day of events that repeat for ever.
-          for (const { feed, uid } of this.#sql.exec<{
-            feed: FeedName;
-            uid: string;
-          }>("SELECT feed, uid FROM events WHERE continues = 1")) {
-            this.#sql.exec(
-              "INSERT OR IGNORE INTO todo_events (feed, uid) VALUES (?, ?)",
-              feed,
-              uid,
-            );
-            if (
-              feedNames.includes(feed) &&
-              this.#feed(feed).checked_at !== null
-            ) {
-              this.#queueOutputs(feed, ["past", "live"]);
+        // Show another day of events that repeat for ever.
+        const events = this.#sql
+          .exec<EventRow>("SELECT * FROM events WHERE continues = 1")
+          .toArray();
+        for (let i = 0; i < events.length; i += EVENTS_PER_STEP) {
+          this.ctx.storage.transactionSync(() => {
+            for (const row of events.slice(i, i + EVENTS_PER_STEP)) {
+              if (this.#processAgain(row)) this.#outputsChanged(row.feed);
             }
-          }
-          this.#setMeta("day", today);
-        });
+          });
+          await this.#stepSaved();
+        }
+        this.#setMeta("day", today);
       }
 
       for (const { name, checked_at, created_at } of this.#sql
@@ -1364,12 +1322,20 @@ export class CalendarStore extends DurableObject<Env> {
   }
 }
 
-/** Whether an event was late when it was added, after any earlier removal. */
-function wasLate(rows: HistoryRow[]): boolean {
+/**
+ * Whether an event was late when it was added, or known to be early. Only
+ * counts from when it was last added, if it was removed before that.
+ */
+function whenAdded(rows: HistoryRow[]): { late: boolean; early: boolean } {
   const removedAt = rows
     .slice(0, -1)
     .findLastIndex(({ change }) => change === "removed");
-  return rows[removedAt + 1].change === "added late";
+  const { uid, change, at } = rows[removedAt + 1];
+  const start = parseId(uid)?.start ?? 0;
+  return {
+    late: change === "added late",
+    early: change === "added" && Date.parse(at) < start,
+  };
 }
 
 /** Sending bytes saves the Worker from having to encode them. */

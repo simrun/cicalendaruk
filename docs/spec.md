@@ -81,7 +81,7 @@ So copies are normally at most 35 minutes old, or 45 if many feeds are due at on
 - **Reloading once after an edit is enough.** If a feed was fetched just before a page asked, it's too soon to fetch again, so the copy might not have an edit that was just made. The page then asks once more, as soon as it's allowed. A copy's age counts from when its fetch started, since it might not have later edits.
 - **Coming back to an open page checks again,** whether by returning to its tab or by clicking on its window. An organiser might have Google Calendar and our site side by side, so that ours never stops being visible. Pages that are just left open don't check.
 - **Old events are never sent as if they were new.** Changes take a moment to process after they're saved, so the store records separately when it last got a copy of each feed, and which copy it's sending. A visitor waits for the second to catch up, for up to 10 seconds.
-- **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once every 10 seconds.
+- **The Durable Object hands out the work.** It tells the Worker handling a request which feeds to refresh, if any. It asks only one at a time per feed, and at most once every 10 seconds. It only remembers this in memory, so a restart can cause an extra fetch.
 - **If a location fails to fetch a feed,** it isn't asked for that feed again for 15 minutes, and the next request from another location gets a turn straight away. `request.cf.colo` gives the location. This achieves what random delays between locations would, without waiting. In December 2026, `.ics` requests came through at least 4 locations every hour, typically 8.
 - **The timer runs every 5 minutes and refreshes up to 3 feeds that are due,** so one run never handles them all. We can't choose where it runs.
 - **Responses must be complete calendars.** Google sometimes returns a CAPTCHA page, sometimes with a success status. Anything without both `BEGIN:VCALENDAR` and `END:VCALENDAR` counts as a failure and never replaces a good copy.
@@ -115,14 +115,14 @@ If a page ever needs more feeds than that, it could ask for a few at a time in s
 
 ### Work in small, saved steps
 
-Large jobs, such as the first import, a new filter or a big change, mark events as needing work and then process about 10 at a time (roughly 5–6 ms).
+Large jobs, such as a feed's first copy, a new filter or a big change, process 10 events at a time (roughly 5–6 ms).
 
 - **Save after every batch, and keep going** for up to about 200 ms of work per run. Schedule a Durable Object alarm for whatever is left.
 - **If Cloudflare stops a run early, finished batches are kept.** The alarm retries and continues from there. So if the limit fell to 10 ms, big jobs would take more runs instead of failing.
-- **Save changed events before processing them,** about 40 at a time, so a stopped run doesn't need another fetch.
+- **Process events as they're saved,** which writes fewer rows than saving them first. If a refresh is stopped partway, the next one finds what's left. That needs another fetch, but only when more than 10 events change at once.
 - **Keep serving the previous version of a feed until all of its changes are ready,** so nobody sees half of them.
-- **Process everything again after each deployment,** in case the code, filters or regions changed. Nobody has to remember to trigger it.
-- **Only write what's different.** Deployments are frequent, and Cloudflare counts changing a secret as one, but most don't affect any events. So this keeps one saved position instead of marking every event, and only writes an event or output if its result has changed. See the [limit on rows written](#free-plan-limits).
+- **Process everything again when the Worker's code changes,** in case the results would be different. Nobody has to remember to trigger it: `scripts/hash-worker.ts` hashes the whole Worker, including its packages, each time it's built. If the hash is the same as last time, there's nothing to do. Without a hash, the build fails.
+- **Only write results that are different.** When everything is processed again, it also saves its position after every 10 events and every output, so that it can continue if it's stopped. See the [limit on rows written](#free-plan-limits).
 - **Count batches, not time.** On Cloudflare the clock doesn't move while code is running, so the code can't measure its own CPU use.
 - **`await` storage between batches.** Writes with no `await` between them are saved as a single unit, so a stopped run could lose them all.
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
@@ -221,7 +221,7 @@ Hide it if any of these is true:
 - **It hadn't finished,** so it was rescheduled. _Sunday's class is moved to next month on Saturday, or halfway through._ We go by when we notice the move.
 - **The new start is within a day of the old one,** so it was corrected. _At 19:20, a class is changed from 19:00 to 19:15._
 
-Otherwise, keep it if the feed has a copy of it, since organisers copy events that happened before they reuse them. That's another event with exactly the same start, which is either late or called "Copy of". It counts if it was in the feed just before the move or is there now, in case it changed at the same time. _A workshop on 9 November is changed to a different one in January, 6 days after it happened, and "Copy of: Workshop" is on 9 November. Both workshops are shown, but not the copy._
+Otherwise, keep it if the feed has a copy of it, since organisers copy events that happened before they reuse them. That's another event with exactly the same start, which is either late or called "Copy of". We also have to have seen the old version before it started. A copy that's dated about now can't have been, because it starts before it's created. Without this, several copies made in the same hour would look like copies of each other, and 6 of the 31 dated about now in the merged calendar shared their hour with another. It counts if it was in the feed just before the move or is there now, in case it changed at the same time. _A workshop on 9 November is changed to a different one in January, 6 days after it happened, and "Copy of: Workshop" is on 9 November. Both workshops are shown, but not the copy._
 
 Otherwise, rule 4 applies:
 
@@ -273,7 +273,8 @@ Anything hidden is still in the [history](#history-d1), so it can be recovered.
 - **An event that's removed, then put back after it started, counts as late.** That includes events that a faulty feed left out for a while.
 - **An event that's reused within 30 days without being copied is lost,** as it looks postponed.
 - **An event that's postponed by copying it is still shown on its old date,** if the organiser moves the copy and leaves the original.
-- **A copy dated about now can be kept** if it's renamed, wasn't late, and is only moved after it "finishes". It also needs another copy with the same start, since copies like this are always recent.
+- **A reused event can be lost if we never saw it before it started,** because we couldn't fetch the feed at the time, or it was already in the feed's first copy. The same goes for one whose start was corrected after it began. They're treated as postponed, so they're only lost within 30 days.
+- **A copy dated about now is shown on that date** once it's renamed, if nothing else is on, until the organiser moves it.
 - **During an outage we can miss a move's timing.** We go by when we notice, so an event that was rescheduled before its date can look as if it was moved afterwards. That only matters if there's also a copy of it, when we show both.
 - **An event that's reused after it left the feed** is fine, but one that's deleted and made again from scratch has a new ID, so these rules can't connect them.
 - **If Bookwhen changes its IDs,** no event is late or moved, so only rules 3 and 4 apply.
@@ -392,29 +393,37 @@ When adding a test for something important, break the code on purpose to check t
 - **Production** is a Worker called `cicalendaruk-production`, which Workers Builds deploys when `main` is pushed.
 - **Staging is a separate Worker,** `cicalendaruk-staging`, with its own Durable Object, D1 database and secrets. Workers Builds deploys the `staging` branch to it. To try some work there, push it to that branch. It's for testing everything together, including timers.
 - **Other branches get a [preview](https://developers.cloudflare.com/workers/previews/)** of that Worker, each with its own address and Durable Object. Timers don't run there, so a feed only refreshes when someone opens a page, a subscription or a `/feeds` address. Previews don't keep a history, so they can't mix their changes with staging's. Their secrets are separate from staging's, under the Worker's Previews settings.
-- **One site's settings can't be deployed to the other.** `wrangler.jsonc` has staging's settings at the top level, and production's under `env`, so forgetting `--env production` never affects the live site from someone's own computer. In Workers Builds it would, as Cloudflare replaces the name in the settings with that of the Worker it's building. So `scripts/check-deployment.ts` runs first, and stops a deployment if they don't match, or if production is deployed from anywhere but `main`.
+- **One site's settings can't be deployed to the other.** `wrangler.jsonc` has staging's settings at the top level, and production's under `env`, so forgetting `--env production` never affects the live site from someone's own computer. In Workers Builds it would, as Cloudflare replaces the name in the settings with that of the Worker it's building. So `scripts/before-deploying.ts` runs first, and stops a deployment if they don't match, or if production is deployed from anywhere but `main`.
 - Search engines are asked not to index `workers.dev` addresses.
 
 ### Free plan limits
 
-| Resource                | Free limit            | Expected                                                     |
-| ----------------------- | --------------------- | ------------------------------------------------------------ |
-| Worker requests         | 100,000 a day         | under 10,000 a day                                           |
-| Durable Object requests | 100,000 a day         | a few thousand a day                                         |
-| Durable Object storage  | 5 GB                  | a few MB                                                     |
-| Durable Object rows     | 100,000 written a day | about 1,300 a day, plus some for each deployment (see below) |
-| D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it                     |
-| Bandwidth               | no charge             | was about 1 GB a day before compression                      |
+| Resource                | Free limit            | Expected                                 |
+| ----------------------- | --------------------- | ---------------------------------------- |
+| Worker requests         | 100,000 a day         | under 10,000 a day                       |
+| Durable Object requests | 100,000 a day         | a few thousand a day                     |
+| Durable Object storage  | 5 GB                  | a few MB                                 |
+| Durable Object rows     | 100,000 written a day | under 1,000 on a quiet day (see below)   |
+| D1 storage              | 500 MB per database   | estimated under 50 MB a year; measure it |
+| Bandwidth               | no charge             | was about 1 GB a day before compression  |
 
 **Everything in the Cloudflare account shares these limits,** including staging, previews and production. So a busy day on staging could affect the live site.
 
-**Rows written are the one to watch.** If we exceed that limit, [no Durable Object in the account works](https://developers.cloudflare.com/durable-objects/platform/pricing/) until midnight UTC, so the live site would show no events or subscriptions. On 27 December 2026, many deployments, changes to secrets and an import wrote 67,029 rows. Each deployment wrote about 3,600, because it marked, updated and unmarked every event. Now:
+**Rows written are the one to watch.** If we exceed that limit, [no Durable Object in the account works](https://developers.cloudflare.com/durable-objects/platform/pricing/) until midnight UTC, so the live site would show no events or subscriptions. On 27 December 2026, many deployments, changes to secrets and an import wrote 67,029 rows, when each deployment wrote about 3,600.
 
-- **A deployment that doesn't affect any events** writes about one row for every 10 events, and one for each output. On staging, that was 183 for about 1,100 events.
-- **One that changes every event** writes about one row for each event as well.
-- **A quiet day** writes about 1,300, from 45–60 an hour on staging.
+| What happens                                     | Rows        | Depends on                                                         |
+| ------------------------------------------------ | ----------- | ------------------------------------------------------------------ |
+| Deployment that doesn't change the Worker's code | about 0     | Nothing. Includes documents, tests, secrets and most updates       |
+| One that changes it, but not any results         | about 160   | One for every 10 events, and 2–4 for each feed on each page        |
+| One that changes every event's result            | about 1,300 | One for each event as well                                         |
+| Refreshing a feed that hasn't changed            | 1           | Feeds: 10 are refreshed every 30 minutes, so 480 a day             |
+| Someone opening a page                           | up to 7     | Feeds on the page, if they were last refreshed over 10 seconds ago |
+| Editing an event                                 | about 16    | Pages that show the feed                                           |
+| Adding an event, in bulk                         | about 4     | Events added, by a first copy, import or restore                   |
 
-Tests check upper limits for the first two, and for refreshing a feed that hasn't changed. Nothing warns us before we reach a limit.
+These are for 1,100 events, about as many as there were in December 2026. `test/processing.test.ts` checks an upper limit for each. To see the latest figures, run it with `SHOW_ROWS=1`.
+
+Nothing warns us before we reach a limit.
 
 ## Launch checklist
 
