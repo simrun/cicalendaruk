@@ -117,7 +117,7 @@ If a page ever needs more feeds than that, it could ask for a few at a time in s
 
 Large jobs, such as a feed's first copy, a new filter or a big change, process 10 events at a time.
 
-**How long that takes** depends on whether the code has already run since the Durable Object started. With staging's real events on a development machine, 10 took about 1.1 ms once it had, and all 921 took about 130 ms. But the first 10 took about 20 ms, because JavaScript is slow until it has been compiled and optimised. Smaller batches wouldn't change that. Cloudflare has let one call on staging use 216 ms.
+**How long that takes** depends on whether the code has already run since the Durable Object started. With staging's real events on a development machine, 10 took about 1.1 ms once it had, and all 921 took about 130 ms. But the first 10 took about 20 ms, because JavaScript is slow until it has been compiled and optimised. Smaller batches wouldn't change that. Cloudflare is slower: on staging, processing all 1,100 or so events and rebuilding every output took just under 480 ms, nearly all in one call. It didn't stop that.
 
 - **Save after every batch, and keep going** for up to about 200 ms of work per run. Schedule a Durable Object alarm for whatever is left.
 - **If Cloudflare stops a run early, finished batches are kept.** So if the limit fell to 10 ms, big jobs would take more runs instead of failing.

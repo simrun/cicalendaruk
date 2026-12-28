@@ -375,7 +375,7 @@ Cloudflare's free plan allows 100,000 rows to be written a day, across the whole
 1. Only saving results that were different. An unchanged deployment still wrote about 180 rows, because it saved its position after every 10 events and every output, in case Cloudflare stopped it.
 2. Skipping all of that if a hash of the Worker's code was the same. That worked, but it was another build step to get right, and saving less often achieves nearly the same.
 
-John preferred to keep the position in memory, and only save when it starts and finishes. If it's stopped partway, it starts again, and saves its position from then on. That writes about 5 rows, whether or not the code changed. The cost is about 0.1–0.2 seconds of CPU time for each deployment, including changes to secrets.
+John preferred to keep the position in memory, and only save when it starts and finishes. If it's stopped partway, it starts again, and saves its position from then on. That writes about 5 rows, whether or not the code changed. The cost is CPU time for each deployment, including changes to secrets: just under half a second on staging.
 
 **Other changes** also reduce writes:
 
