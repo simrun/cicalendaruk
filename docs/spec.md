@@ -8,12 +8,11 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 
 ## Current state
 
-As of 27 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
+As of 28 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
-- **Alert emails** are ready, but the subdomain and addresses aren't set up in Cloudflare.
-- **Past events** have been imported into staging, but that included 107 [leftover copies](#copied-and-moved-bookwhen-events) and missed 11 events from May 2024. Running the importer again fixes both. Production will get them from there.
+- **Past events** are only on staging so far. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
-- **Backups** have a private repo, with one backup of staging made by hand. Its weekly workflow can't run until John adds its API token.
+- **Backups** run every week, but only of staging.
 - **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
 - Things marked **(unverified)**.
 
@@ -316,7 +315,7 @@ This can't report the site being completely down.
 - **Data:** each region's page loads one JSON list of titles, times, links and feeds, with repeating events already expanded.
   - Descriptions are 75% of the London ICS and the calendar doesn't show them. The server uses them to find each event's link, then leaves them out.
   - Expanding repeats on the server means one implementation, and about 25 KB less JavaScript. The cost is a slightly longer list, and choosing how far ahead to go: 13 months for repeating events, and no limit for others.
-  - With all history since May 2024, London is about 244 KB, or 31 KB compressed.
+  - With all history since May 2024, London is about 220 KB, or 26 KB compressed.
 - **FullCalendar** displays our JSON exactly as the old site displays ICS. Comparing every event shown on `/london`, `/southwest` and `/brighton` over 34 months, using the same copies of the real feeds, found one difference: a series that goes further ahead than 13 months.
 - **Links** must start with `https:`, so that a feed can't run code on our site. We change `http:` ones to `https:`. They come from the event's URL, location or description.
 - **Times:** send UK local times. Today, visitors abroad see repeating events in UK time but most one-off Google events in their own time zone, because Google writes the two differently.
@@ -330,7 +329,7 @@ This can't report the site being completely down.
 - **The code holds the only list of them.** Today that's `src/app/subscribe.ics/route.ts`; the rewrite should replace its logic with one plain list. Comments there must say never to remove an entry, and to check with a maintainer before adding one, because we'd have to support it forever.
 - **Any other parameters return 404,** so we can add options later without changing what existing URLs mean.
 - **`restofuk=multiday` doesn't check length.** Organisers police this themselves, and it has worked: of 13 events, only one arguably didn't belong.
-- **They include every event we know of,** with its full description. With all history, London & UK is about 1,657 KB, or 211 KB compressed. On the old site it was 1,752 KB, or 360 KB compressed.
+- **They include every event we know of,** with its full description. With all history, London & UK is about 1,460 KB, or 201 KB compressed. On the old site it was 1,752 KB, or 360 KB compressed.
 - **Never return a partial calendar as a success.** Apps would treat missing events as deleted. With no stored copy at all, return a 5xx error.
 - **Output is stable:** the same events give the same file, so apps can skip downloading it if they support `ETag` **(unverified for Apple)**. Events need a `DTSTAMP`, so use the time the event last changed.
 - **Leave out a feed's own time zone definitions,** except for zones other than London, and send a complete one for London.
@@ -414,16 +413,15 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Prepare
 
-1. **Set up alert emails.** Claude onboards `alerts.cicalendar.uk` under Email Sending, **not `cicalendar.uk`**. Each maintainer verifies their own address. John adds `ALERTS_TO` to `cicalendaruk-staging`.
-   - Check that the new DNS records are all under `alerts.cicalendar.uk`, including `_dmarc`.
+1. **Set up alert emails.** _Done on 28 December 2026._ Claude onboarded `alerts.cicalendar.uk` under Email Sending, John added `ALERTS_TO` to `cicalendaruk-staging`, and a test alert arrived.
+   - **Never onboard `cicalendar.uk` itself.** See [Alerts](#alerts).
+   - To add a maintainer, they verify their address in Cloudflare, then John adds it to each Worker's `ALERTS_TO`.
    - _Undo:_ remove the subdomain from Email Sending, and delete any DNS records it leaves under `alerts.cicalendar.uk`.
-2. **Try everything on staging.** Someone adds a long random `ADMIN_TOKEN` to `cicalendaruk-staging`, runs these, then deletes it. The first is still to do.
-   - `scripts/send-test-alert.ts`, after step 1. Check that the email arrives.
-   - `scripts/import-past-events.ts`. This gets past events from the merged London calendar, which has the only known copy of nearly 600. It uses the Bookwhen link in each to find the right feed and original ID. It leaves out [unfinished copies](#regions-feeds-and-filters), and other [leftover copies](#copied-and-moved-bookwhen-events), which the Apps Script never removed.
-   - **It has to be run again.** On 27 December 2026 it added 688 events, which all reached the history. But 107 were leftovers that it couldn't recognise yet, and it read the London & UK calendar, which starts 2 weeks later than the London one. A trial run on copies of the real calendars would now remove those 107 and add 11 events from May 2024, leaving 592.
-   - It needs the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses instead. `ICS_URL_LONDON` should be `https://cicalendar.uk/subscribe.ics?london=all`.
+2. **Import past events into staging.** _Done on 28 December 2026._ `scripts/import-past-events.ts` gets them from the merged London calendar, which has the only known copy of nearly 600. It uses the Bookwhen link in each to find the right feed and original ID. It leaves out [unfinished copies](#regions-feeds-and-filters), and other [leftover copies](#copied-and-moved-bookwhen-events), which the Apps Script never removed.
+   - Staging now has 592 of them, and London & UK has 938 entries. The first run, on 27 December, included 107 leftover copies and missed 11 events. The second fixed both, and every change reached the history.
+   - It needs `ADMIN_TOKEN`, the `ICS_URL_*` values, and to be allowed to reach those sites. `calendar.google.com` was blocked for Claude, so those variables pointed at the live site's `/feeds` addresses instead. `ICS_URL_LONDON` should be `https://cicalendar.uk/subscribe.ics?london=all`.
    - _Undo:_ nothing depends on staging. To start again, delete its Worker and database, and create them again.
-3. **Back up the history.** The private repo exists. John does the remaining steps in [its README](../backup-repo/README.md#setting-it-up): adding the API token and account ID, changing the schedule so that John gets its emails, and running the workflow. _Undo:_ delete the repo.
+3. **Back up the history.** _Done on 27 December 2026._ The private repo's weekly workflow has run successfully. [Its README](../backup-repo/README.md) says how it works. _Undo:_ delete the repo.
 4. **Check staging.** Claude looks for `exceededCpu` in its logs, which means that Cloudflare stopped something for using too much CPU time, and compares every subscription and `/feeds` address with the live site. Someone with an iPhone subscribes to staging, to check that it works. John reviews the decisions marked "not yet reviewed".
 
 ### Create production
@@ -446,7 +444,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - `scripts/restore-history.ts`, with staging's database. Staging has been archiving since 26 December 2026, so it might have events that have since expired. It also brings what step 2 imported.
    - `scripts/import-past-events.ts`, which should find that nearly everything is already there.
    - `scripts/send-test-alert.ts`. The email should say "[Live site]".
-   - Claude: check that London's page goes back to August 2024, and that `/admin/test-alert` returns 404 once the token has gone.
+   - Claude: check that London's page goes back to 8 May 2024, and that `/admin/test-alert` returns 404 once the token has gone.
    - _Undo:_ delete the Worker and its database, then start again from step 5. Nothing depends on them yet.
 
 ### Switch over
