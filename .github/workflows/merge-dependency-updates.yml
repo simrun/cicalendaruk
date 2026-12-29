@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "41 5 * * *"
   workflow_dispatch:
+env:
+  # Who GitHub tells when an update fails its tests. CHANGE THIS WHEN THE
+  # MAINTAINERS CHANGE. For several people, use "@one @two".
+  MAINTAINERS: "@johnmellor"
 permissions: {}
 concurrency: merge-dependency-updates
 jobs:
@@ -104,6 +108,4 @@ jobs:
           NUMBER: ${{ needs.choose.outputs.number }}
           HEAD: ${{ needs.choose.outputs.head }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          # A list like "@one @two", under Settings > Secrets and variables >
-          # Actions > Variables.
-          PEOPLE: ${{ vars.MAINTAINERS || format('@{0}', github.repository_owner) }}
+          PEOPLE: ${{ env.MAINTAINERS }}

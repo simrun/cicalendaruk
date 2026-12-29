@@ -413,8 +413,20 @@ We'd planned to turn off its deployments when the rewrite reached `main`. This w
 
 ## 62. Ignore major versions of FullCalendar and Node's types
 
-29 December 2026 · Claude, for John · not yet reviewed
+29 December 2026 · Claude proposed, John agreed
 
 Dependabot would have proposed FullCalendar 7 on the first day. It no longer uses the same packages, so it can't install beside the one that draws our calendars. The update would have failed for ever, held up ical.js in the same group, and reminded John every two weeks. Security updates aren't affected.
 
 Other major versions still merge by themselves if the tests pass, as before.
+
+## 63. Refresh staging's feeds less often than production's
+
+29 December 2026 · John
+
+Once production is running too, organisers' calendars would get twice as many requests. Staging's timer now runs every 30 minutes instead of every 5.
+
+## 64. List who hears about failed updates in the workflow
+
+29 December 2026 · John and the design session
+
+We'd planned to use a setting in GitHub, but only Sim can change those, because the repo belongs to Sim's personal account. John's username was already public.

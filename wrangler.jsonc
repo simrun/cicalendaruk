@@ -46,7 +46,8 @@
     "version_metadata": { "binding": "VERSION" },
     "observability": { "enabled": true },
   },
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Not often, as production already fetches the organisers' calendars.
+  "triggers": { "crons": ["*/30 * * * *"] },
   "observability": { "enabled": true },
   // Deployed with `--env production`. Wrangler doesn't share bindings or vars
   // between environments, so they're repeated here. Anything else is shared.
@@ -56,6 +57,7 @@
       "build": { "command": "node scripts/check-deployment.ts production" },
       // For checking it before it has cicalendar.uk. Turn this off afterwards.
       "workers_dev": true,
+      "triggers": { "crons": ["*/5 * * * *"] },
       // Other branches' previews belong to staging.
       "preview_urls": false,
       "durable_objects": {

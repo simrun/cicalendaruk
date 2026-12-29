@@ -35,8 +35,15 @@ test("previews have the same settings as staging, except history and alerts", ()
 
 test("production has everything that staging does, but its own history", () => {
   // Wrangler copies these to production by itself.
-  const shared = ["assets", "migrations", "triggers", "observability"];
-  const different = ["build", "d1_databases", "vars", "previews", "env"];
+  const shared = ["assets", "migrations", "observability"];
+  const different = [
+    "build",
+    "d1_databases",
+    "env",
+    "previews",
+    "triggers",
+    "vars",
+  ];
   for (const [key, value] of Object.entries(rawConfig)) {
     if (typeof value !== "object" || different.includes(key)) continue;
     const own = production[key as keyof typeof production];
@@ -44,6 +51,9 @@ test("production has everything that staging does, but its own history", () => {
     else assert.deepEqual(own, value, key);
   }
 
+  // Staging's runs less often, but production's keeps the live site up to date.
+  assert.deepEqual(production.triggers, { crons: ["*/5 * * * *"] });
+  assert.deepEqual(rawConfig.triggers, { crons: ["*/30 * * * *"] });
   assert.deepEqual(production.vars, { ...rawConfig.vars, SITE: "production" });
   assert.equal(rawConfig.vars?.SITE, "staging");
 

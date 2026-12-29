@@ -213,15 +213,16 @@ If you created a new database in step 2, the next backup fails, because the fold
 
 ### 10. GitHub
 
-In this repo's **Settings**:
+In this repo's **Settings**, which only its owner can change, because it belongs to a personal account. That's Sim's, `simrun`:
 
 - **Actions > General:** Actions have to be allowed. The workflows ask for the permissions that they need, so the default can be read-only.
 - **Advanced Security:** turn on **Dependabot alerts** and **Dependabot security updates**. Ordinary updates only need `.github/dependabot.yml`.
-- **Secrets and variables > Actions > Variables:** set `MAINTAINERS` to who should hear about failed updates, such as `@one @two`. Without it, only the repo's owner does.
 - **Branches and Rules:** there are none. If you protect `main`, let GitHub Actions merge without a review, or [dependency updates](docs/spec.md#dependencies-and-updates) will stop.
 
 GitHub only runs the update workflow from the default branch, which has to be `main`.
 
+**When the maintainers change,** update `MAINTAINERS` near the top of `.github/workflows/merge-dependency-updates.yml`. That's who hears about failed updates.
+
 **To check:** under **Actions**, run "Merge dependency updates". It should succeed, even if there's nothing to merge.
 
-As of 29 December 2026, `main` has no protection or rules. We haven't been able to check the other settings, and `MAINTAINERS` and Dependabot's haven't been set yet. **(unverified)**
+As of 29 December 2026, `main` has no protection or rules. We haven't been able to check the other settings, and are waiting for Dependabot's to be turned on. **(unverified)**
