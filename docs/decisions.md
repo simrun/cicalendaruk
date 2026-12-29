@@ -392,3 +392,9 @@ The [spec](spec.md#free-plan-limits) has the current figures.
 We'd already fetched the text, so it shouldn't take another visitor, or up to 50 minutes, to finish saving it. Keeping it takes no extra writes, except one to set the alarm.
 
 John also pointed out that being stopped isn't the location's fault, so it shouldn't be avoided for 15 minutes. Claude chose to pause a feed for that long, everywhere, only after 3 failures in a row without saving anything.
+
+## 59. Keep production's `workers.dev` address until the old site is retired
+
+29 December 2026 · Claude, for John · not yet reviewed
+
+It's the only way to check production before it has the domain, and useful for two weeks afterwards, in case something is wrong with the domain itself. But the subscribe buttons there use the same address, so someone could subscribe to it by mistake, and those subscriptions will stop. Few people should find it, as nothing links to it and search engines are asked not to index it. Turning it off after two weeks keeps that number small.

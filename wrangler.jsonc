@@ -54,6 +54,8 @@
     "production": {
       "name": "cicalendaruk-production",
       "build": { "command": "node scripts/check-deployment.ts production" },
+      // For checking it before it has cicalendar.uk. Turn this off afterwards.
+      "workers_dev": true,
       // Other branches' previews belong to staging.
       "preview_urls": false,
       "durable_objects": {
@@ -63,8 +65,7 @@
         {
           "binding": "HISTORY",
           "database_name": "cicalendaruk-history-production",
-          // Production can't deploy until this is the database's real ID.
-          "database_id": "not-created-yet",
+          "database_id": "64cbbaa1-afe3-44a6-86e8-2d3807e0b9fa",
         },
       ],
       "send_email": [

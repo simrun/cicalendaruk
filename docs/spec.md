@@ -8,12 +8,12 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 
 ## Current state
 
-As of 28 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
+As of 29 December 2026, **the live site is still the old one**: a Next.js app on Cloudflare Pages, built from `main`. The rewrite is a prototype on the branch `claude/affectionate-knuth-49d99f`. It covers everything here except:
 
 - **Past events** are only on staging so far. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** run every week, but only of staging.
-- **Production** is configured in `wrangler.jsonc`, but doesn't exist in Cloudflare. The [launch checklist](#launch-checklist) says what's left.
+- **Production** has an empty database and Worker, but no secrets or connection to this repo yet. The [launch checklist](#launch-checklist) says what's left.
 - Things marked **(unverified)**.
 
 What the rewrite changes for people using the site:
@@ -474,8 +474,8 @@ How to move from the old site to this one. Do these in order, and delete this se
 ### Create production
 
 5. **Create these in Cloudflare.** Nobody can see them yet. _Undo:_ delete them.
-   - Claude: a D1 database called `cicalendaruk-history-production`, in Western Europe like staging's. Put its ID in `wrangler.jsonc`, and push that to the rewrite's branch.
-   - Claude: an empty Worker called `cicalendaruk-production`, with no routes.
+   - _Done on 29 December 2026._ Claude: a D1 database called `cicalendaruk-history-production`, in Western Europe like staging's. Its ID is in `wrangler.jsonc`.
+   - _Done on 29 December 2026._ Claude: an empty Worker called `cicalendaruk-production`, with no routes, previews or `workers.dev` address. It answers 503.
    - John: that Worker's secrets, which are `ALERTS_TO` and every `ICS_URL_*` in `src/config.ts`.
    - Claude: its connection to this repo, as described in the [README](../README.md#cloudflare-settings). Pushing to `main` before step 7 would make a build fail, which is harmless.
    - Claude: on `cicalendaruk-staging`, exclude `package.json` and `package-lock.json` from preview builds' watch paths (`path_excludes` in the API's `previews_base_config`), so that [Dependabot's branches don't get previews](#dependencies-and-updates). Check that pushing to `staging` still deploys. _Undo:_ remove them.
@@ -483,7 +483,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - Claude: create a branch called `old-site` from `main`. In the `cicalendaruk` Pages project, turn off automatic production deployments, and set preview branches to "None". Check that cicalendar.uk still works.
    - _If the old site needs an urgent fix_ after this, push it to `old-site`, make that the project's production branch, and turn deployments back on.
    - _Undo:_ turn both settings back on.
-7. **Merge the rewrite into `main`,** once John says so. This deploys the Worker, but only at its `workers.dev` address. First, remove the notes in `README.md` and `AGENTS.md` about the rewrite not being live, and update [Current state](#current-state).
+7. **Merge the rewrite into `main`,** once John says so. This deploys the Worker, but only at its `workers.dev` address, which `wrangler.jsonc` turns on. First, remove the notes in `README.md` and `AGENTS.md` about the rewrite not being live, and update [Current state](#current-state).
    - Claude: check that the build passed, that the log has no "Missing secret", and that every page, subscription and `/feeds` address matches staging.
    - Claude: Dependabot may open pull requests within minutes. Check that its first branch doesn't get a preview. If it does, close them and turn Dependabot off until that's fixed.
    - _Undo:_ revert the merge on `main`, then undo step 6.
@@ -520,6 +520,7 @@ How to move from the old site to this one. Do these in order, and delete this se
 13. **For the first week,** Claude looks for `exceededCpu` and errors in the logs, and compares the number of requests with the [free plan's limits](#free-plan-limits).
 14. **After two weeks, retire the old site,** once John says so. From here, going back means setting it up again.
     - Claude: remove both domains from the Pages project. Check that their DNS records still point to the Worker, and that both work. Then delete the Pages project and the `old-site` branch. Keep the Compression Rule.
+    - Claude: set `workers_dev` to `false` in production's settings in `wrangler.jsonc`, push it to `main`, and check that the `workers.dev` address stops working. Until now it's been a way to check the Worker if there's a problem with the domain. After that, it would only be a second address for the live site, which someone might subscribe to by mistake. _Undo:_ set it back to `true`.
     - John: turn off the Apps Script. **Never delete its Google calendars,** as people may still subscribe to them. _Undo:_ turn it back on.
 15. **Tidy the documents,** so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.
 
