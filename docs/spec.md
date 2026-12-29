@@ -493,15 +493,19 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Switch over
 
+**Before step 9,** Claude turns on **Always Use HTTPS** for `cicalendar.uk`, once John approves. The old site redirects `http://` to `https://` by itself, but the Worker doesn't, so calendar apps that use `http://` would stop being encrypted. [The README](../README.md#1-domain-and-account) says where the setting is, and how to check it. _Undo:_ turn it off.
+
 9. **Move `www.cicalendar.uk`,** as a rehearsal. It gets fewer requests than `cicalendar.uk`, but still about 700 of 3,400 on 27 December 2026, including bots. So check it straight away.
    - Claude: note both `CNAME` records. Each should be proxied and point to `cicalendaruk.pages.dev`. Leave both domains in the Pages project, so that it's easy to go back.
    - Claude: in `wrangler.jsonc`, add `"routes": [{ "pattern": "www.cicalendar.uk", "custom_domain": true }]` to production's settings, and push that to `main`. In Workers Builds, Wrangler replaces the existing DNS record without asking, so there should be little or no gap **(unverified)**. Don't use the dashboard for this: it needs the `CNAME` to be deleted first, which takes the site down until the custom domain is added.
+   - Check that `http://` addresses on `www`, for a page and a subscription, still give a 301 to the same address with `https://`, including anything after the `?`.
    - Check a page and a subscription on `www`, how long it was down for, and that `cicalendar.uk` still has the old site.
    - _If the build fails_ because its token isn't allowed to do this, nothing has moved yet. Give the token permission in Cloudflare, then try again.
    - _Undo:_ see below.
 10. **Move `cicalendar.uk`,** once John says so. Claude adds it to `routes` in the same way.
     - Update the addresses in the [README](../README.md#deployment), including step 7 of setting up from scratch.
     - Check every page, both subscribe buttons, all 6 subscriptions, all 9 `/feeds` addresses, that calendars are compressed, and that Google Analytics counts a visit.
+    - Check that `http://` still redirects, as in step 9.
     - Look for errors and `exceededCpu` in the logs after an hour, and again after a day.
     - _Undo:_ see below.
 

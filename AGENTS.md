@@ -9,7 +9,7 @@ See `README.md` for project setup, and `docs/spec.md` for how the site works and
 - **Pushing to `main` deploys to production.** Only do so when explicitly asked, after checking the change on staging.
 - **Ask before changing anything in Cloudflare** (settings, variables, DNS, KV, deployments).
 - **Keep supporting every existing `/subscribe.ics` URL.** People's calendar apps are subscribed to them. They're listed in `src/config.ts`, along with the `/feeds/*.ics` ones that other websites import.
-- **Record any change to Cloudflare's or GitHub's settings in [README.md](README.md#setting-up-from-scratch) at the same time,** however you make it. That's the only way to rebuild the site, or to know why a setting is there.
+- **Record any change to Cloudflare's or GitHub's settings in [README.md](README.md#setting-up-from-scratch) at the same time,** however you make it. That's the only way to rebuild the site, or to know why a setting is there. Temporary changes while exploring don't need recording, as long as they really have been undone.
 - **Never print or commit `ICS_URL_*` values.** Anyone with one of these links can read the calendar behind it, which is one reason the site proxies them.
 - **Keep `docs/spec.md` true.** When you change how the site works or is meant to work, update it in the same commit. It describes the intended design, so list anything the code does differently under "Current state". If you find a better design, change the spec rather than follow it blindly.
 - **If a document and the code disagree about what the site does now, trust the code** and fix the document.

@@ -42,9 +42,18 @@ Follow every step for **staging** first, then for **production**, where a step h
 In the dashboard, the account needs:
 
 - **The domain** `cicalendar.uk`, added with **Domains > Onboard a domain**, with its nameservers changed at the registrar to the ones that Cloudflare gives. It's ready when its status is **Active**.
+- **Always Use HTTPS** turned on for `cicalendar.uk`, under **SSL/TLS > Edge Certificates**. Calendar apps often turn a `webcal://` address into `http://`, and the Worker answers that without redirecting. Cloudflare's redirects don't count towards the Worker's daily limit. _This is due to be turned on just before the launch. The old site redirects by itself._
 - **A workers.dev subdomain,** shown on the **Workers & Pages** page. Ours is `ci-calendar-uk-b2f`. A new account would have a different one. In this repo, only the table above mentions it, but maintainers' bookmarks will too.
 
 The registrar was Namecheap when the domain was added to Cloudflare. We haven't recorded who can sign in there and renew it. **Please add their first name here.**
+
+**To check** Always Use HTTPS, once the domain works, each of these should print `301` and the same address with `https://`:
+
+```sh
+for path in bristol 'subscribe.ics?bristol=all'; do
+  curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' "http://cicalendar.uk/$path"
+done
+```
 
 ### 2. Databases
 
