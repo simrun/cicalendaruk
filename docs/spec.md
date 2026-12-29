@@ -13,7 +13,7 @@ As of 29 December 2026, **the live site is still the old one**: a Next.js app on
 - **Past events** are only on staging so far. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** run every week, but only of staging.
-- **Production** has an empty database, and an empty Worker with its secrets, but no connection to this repo yet. The [launch checklist](#launch-checklist) says what's left.
+- **Production** has an empty database, and an empty Worker that's ready to deploy when `main` changes. The [launch checklist](#launch-checklist) says what's left.
 - Things marked **(unverified)**.
 
 What the rewrite changes for people using the site:
@@ -359,7 +359,7 @@ This can't report the site being completely down.
 - **Output is stable:** the same events give the same file, so apps can skip downloading it if they support `ETag` **(unverified for Apple)**. Events need a `DTSTAMP`, so use the time the event last changed.
 - **Leave out a feed's own time zone definitions,** except for zones other than London, and send a complete one for London.
 - **Event IDs will change** for London when we stop using the Apps Script. Subscriptions are read-only copies, so we expect apps to swap the old events for the new **(unverified on iOS)**. The evidence is that Apple's calendar mirrors the feed, so John decided that we don't need to test it first. If it causes duplicates, map the roughly 140 current and future events to their old IDs.
-- **Compression** comes from a Cloudflare rule, described in the [README](../README.md#cloudflare-settings).
+- **Compression** comes from a Cloudflare rule, described in the [README](../README.md#4-compression).
 
 ### Single feeds for other websites
 
@@ -389,7 +389,7 @@ A filter is a function that takes an event and returns whether to show it. `src/
 - **Wait 3 days before taking new releases,** since malicious ones are usually caught quickly. Only security fixes for `dependencies` skip this. The workflow goes by the age of the update's newest commit, because Dependabot's own delay never applies to security fixes, and may not cover indirect packages.
 - **Failed updates email the maintainers, and need dealing with within 90 days.** The workflow mentions them in a comment, and tries again every two weeks. Dependabot [pauses all updates](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-updates-stopped), including security ones, if one of its pull requests stays open that long and no user has acted on any of them. Automatic merges may not count as a user acting.
 - **The backup repo checks that the workflow still runs.** GitHub [turns off schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) in public repos after 60 days without activity, so if merging stopped, the workflow could go quiet too. The private repo's weekly [backup](#backup) fails if this hasn't run for 3 days, which sends an email.
-- **Dependabot's branches don't get previews.** Building one would run new packages with access to Cloudflare and the feeds' addresses, before the 3-day wait. Workers Builds can't exclude branches by name, so staging's preview builds ignore changes to only `package.json` and `package-lock.json` **(unverified)**.
+- **Dependabot's branches don't get previews.** Building one would run new packages with access to Cloudflare and the feeds' addresses, before the 3-day wait. Workers Builds can't exclude branches by name, so staging's preview builds ignore changes to only `package.json` and `package-lock.json`. That's set, but no Dependabot branch has tried it yet **(unverified)**.
 - **Only npm packages are covered.** GitHub doesn't let workflows change workflows, so the actions they use need updating by hand.
 
 None of this has run yet **(unverified)**, as GitHub only uses it from `main`. The [launch checklist](#launch-checklist) says what to check.
@@ -473,12 +473,9 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Create production
 
-5. **Create these in Cloudflare.** Nobody can see them yet. _Undo:_ delete them.
-   - _Done on 29 December 2026._ Claude: a D1 database called `cicalendaruk-history-production`, in Western Europe like staging's. Its ID is in `wrangler.jsonc`.
-   - _Done on 29 December 2026._ Claude: an empty Worker called `cicalendaruk-production`, with no routes, previews or `workers.dev` address. It answers 503.
-   - _Done on 29 December 2026._ Claude: that Worker's secrets, which are `ALERTS_TO` and every `ICS_URL_*` in `src/config.ts`.
-   - Claude: its connection to this repo, as described in the [README](../README.md#cloudflare-settings). Pushing to `main` before step 7 would make a build fail, which is harmless.
-   - Claude: on `cicalendaruk-staging`, exclude `package.json` and `package-lock.json` from preview builds' watch paths (`path_excludes` in the API's `previews_base_config`), so that [Dependabot's branches don't get previews](#dependencies-and-updates). Check that pushing to `staging` still deploys. _Undo:_ remove them.
+5. **Create production in Cloudflare.** _Done on 29 December 2026._ Claude created its database, an empty Worker with its secrets, and its connection to this repo, and stopped staging from building [previews of Dependabot's branches](#dependencies-and-updates). The [README](../README.md#setting-up-from-scratch) has every setting.
+   - The empty Worker has no address yet. Pushing to `main` before step 7 would make a build fail, which is harmless.
+   - _Undo:_ delete them, and remove staging's excluded paths.
 6. **Stop Cloudflare Pages building `main`.** Otherwise the next step would try to replace the old site.
    - Claude: create a branch called `old-site` from `main`. In the `cicalendaruk` Pages project, turn off automatic production deployments, and set preview branches to "None". Check that cicalendar.uk still works.
    - _If the old site needs an urgent fix_ after this, push it to `old-site`, make that the project's production branch, and turn deployments back on.
@@ -503,6 +500,7 @@ How to move from the old site to this one. Do these in order, and delete this se
    - _If the build fails_ because its token isn't allowed to do this, nothing has moved yet. Give the token permission in Cloudflare, then try again.
    - _Undo:_ see below.
 10. **Move `cicalendar.uk`,** once John says so. Claude adds it to `routes` in the same way.
+    - Update the addresses in the [README](../README.md#deployment), including step 7 of setting up from scratch.
     - Check every page, both subscribe buttons, all 6 subscriptions, all 9 `/feeds` addresses, that calendars are compressed, and that Google Analytics counts a visit.
     - Look for errors and `exceededCpu` in the logs after an hour, and again after a day.
     - _Undo:_ see below.
@@ -520,6 +518,8 @@ How to move from the old site to this one. Do these in order, and delete this se
 13. **For the first week,** Claude looks for `exceededCpu` and errors in the logs, and compares the number of requests with the [free plan's limits](#free-plan-limits).
 14. **After two weeks, retire the old site,** once John says so. From here, going back means setting it up again.
     - Claude: remove both domains from the Pages project. Check that their DNS records still point to the Worker, and that both work. Then delete the Pages project and the `old-site` branch. Keep the Compression Rule.
+    - **First, check that somebody has the addresses of calendars that the site doesn't use yet.** The Pages project has 9: `ICS_URL_NORTHERN_*`, `ICS_URL_SCOTLAND_MANUAL` and `ICS_URL_SOUTHWEST_DEVON_MANUAL`. They aren't on either Worker, and Cloudflare won't show them.
+    - Claude: delete the KV namespace `cicalendaruk-ICS_CACHE`. Nothing used it on 29 December 2026: neither Worker, nor the Pages project. Check again first.
     - Claude: set `workers_dev` to `false` in production's settings in `wrangler.jsonc`, push it to `main`, and check that the `workers.dev` address stops working. Until now it's been a way to check the Worker if there's a problem with the domain. After that, it would only be a second address for the live site, which someone might subscribe to by mistake. _Undo:_ set it back to `true`.
     - John: turn off the Apps Script. **Never delete its Google calendars,** as people may still subscribe to them. _Undo:_ turn it back on.
 15. **Tidy the documents,** so there's less to go out of date: delete this section and anything here that the tests already cover, and cut the architecture section of `AGENTS.md` down to what would surprise someone reading the code.

@@ -366,7 +366,7 @@ Claude chose to record `added late` in the history, and to go by when we notice 
 
 ## 57. Write fewer rows to the Durable Object
 
-28 December 2026 · John chose how deployments work; the design session found the problem and proposed that; Claude did the rest · not yet fully reviewed
+28 December 2026 · John chose how deployments work; the design session found the problem and proposed that; Claude did the rest, and John agreed
 
 Cloudflare's free plan allows 100,000 rows to be written a day, across the whole account. Each deployment to staging wrote about 3,600, so a busy day there could have stopped the live site from showing events.
 
@@ -395,6 +395,12 @@ John also pointed out that being stopped isn't the location's fault, so it shoul
 
 ## 59. Keep production's `workers.dev` address until the old site is retired
 
-29 December 2026 · Claude, for John · not yet reviewed
+29 December 2026 · Claude proposed, John agreed
 
 It's the only way to check production before it has the domain, and useful for two weeks afterwards, in case something is wrong with the domain itself. But the subscribe buttons there use the same address, so someone could subscribe to it by mistake, and those subscriptions will stop. Few people should find it, as nothing links to it and search engines are asked not to index it. Turning it off after two weeks keeps that number small.
+
+## 60. Keep instructions for setting up from scratch in the README
+
+29 December 2026 · John
+
+Much of the setup is only in Cloudflare and GitHub, and an agent did most of it through their APIs, so there'd be nothing to follow if it had to be done again. The launch checklist will be deleted after launch, so it can't be the only record. Anyone who changes a setting has to update the README at the same time.
