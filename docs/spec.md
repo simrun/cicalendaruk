@@ -493,7 +493,7 @@ How to move from the old site to this one. Do these in order, and delete this se
 
 ### Switch over
 
-**Before step 9,** Claude turns on **Always Use HTTPS** for `cicalendar.uk`, once John approves. The old site redirects `http://` to `https://` by itself, but the Worker doesn't, so calendar apps that use `http://` would stop being encrypted. [The README](../README.md#1-domain-and-account) says where the setting is, and how to check it. _Undo:_ turn it off.
+**Always Use HTTPS is on** for `cicalendar.uk`. _Done on 29 December 2026._ The old site redirected `http://` to `https://` by itself, but the Worker doesn't, so calendar apps that use `http://` would have stopped being encrypted. [The README](../README.md#1-domain-and-account) says where the setting is, and how to check it. _Undo:_ turn it off.
 
 9. **Move `www.cicalendar.uk`,** as a rehearsal. It gets fewer requests than `cicalendar.uk`, but still about 700 of 3,400 on 27 December 2026, including bots. So check it straight away.
    - Claude: note both `CNAME` records. Each should be proxied and point to `cicalendaruk.pages.dev`. Leave both domains in the Pages project, so that it's easy to go back.
