@@ -189,6 +189,7 @@ D1 can only be restored to points in the last 7 days on the free plan, and can't
 
 - **It fails rather than lose anything.** It compares every row already backed up with the database. If any is missing or different, it changes nothing, and GitHub emails whoever last changed the schedule.
 - **Each site has its own folder,** tied to one database, so staging and production can't be mixed.
+- **A test fails if a column isn't backed up and restored,** and says what to update. It gets the columns from the database, so new ones are covered. A backup from before a new column would also need changing, or the next one says that every row has changed.
 - **It only needs a token that can read D1.** Cloudflare's own export needs one that can write, and blocks the database while it runs.
 
 ## When events disappear

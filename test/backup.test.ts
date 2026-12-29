@@ -111,6 +111,73 @@ test("backups add new rows, and can restore a wiped site", async () => {
   assert.equal(await (await site.subscribe("bristol=all")).text(), file);
 });
 
+test("every column of the history survives a backup and restore", async () => {
+  await addEvents(jam, intensive);
+  await site.advance(DAY);
+  await addEvents(intensive);
+  const readAll = async () =>
+    (
+      await (
+        await site.database()
+      )
+        .prepare("SELECT * FROM history ORDER BY id")
+        .all<Record<string, unknown>>()
+    ).results;
+
+  // Ask the database, so that there's no list here to forget to update.
+  const columns = (
+    await (
+      await site.database()
+    )
+      .prepare("PRAGMA table_info(history)")
+      .all<{ name: string }>()
+  ).results.map(({ name }) => name);
+  assert.ok(columns.includes("ics"));
+
+  // Losing a column is only noticeable if it has a value, so add a row where
+  // they all do.
+  const [example] = (await readAll()).filter(({ ics }) => ics);
+  const full = columns.map((name) =>
+    name === "id" ? "full" : (example[name] ?? "1"),
+  );
+  await (
+    await site.database()
+  )
+    .prepare(
+      `INSERT INTO history (${columns.join()}) VALUES (${columns.map(() => "?").join()})`,
+    )
+    .bind(...full)
+    .run();
+  const original = await readAll();
+
+  const explain = (missing: string[], where: string) =>
+    `The history's ${missing.join(" and ")} column is missing from ${where}. Add it to format() in scripts/back-up.ts, readDatabase() in scripts/history-source.ts, appendHistory() in src/worker/history.ts, and the outbox in src/worker/store.ts and upgrades.ts.`;
+  await backUp(folder);
+  const lines = await readBackup(folder);
+  assert.equal(lines.length, original.length);
+  const notSaved = columns.filter((name) =>
+    lines.some((line) => !Object.hasOwn(line, name)),
+  );
+  assert.deepEqual(notSaved, [], explain(notSaved, "the backup"));
+
+  await site.reset();
+  for (const batch of batchHistory(lines)) {
+    await site.fetch("/admin/restore", {
+      method: "POST",
+      headers: { Authorization: "Bearer test-token" },
+      body: JSON.stringify(batch),
+    });
+  }
+  await site.finishWork();
+  const restored = await readAll();
+  assert.equal(restored.length, original.length);
+  const notRestored = columns.filter((name) =>
+    restored.some((row, i) => row[name] !== original[i][name]),
+  );
+  assert.deepEqual(notRestored, [], explain(notRestored, "restored rows"));
+  assert.deepEqual(restored, original);
+});
+
 test("a history that lost or changed rows doesn't affect the backup", async () => {
   await addEvents(jam, intensive);
   await backUp(folder);
