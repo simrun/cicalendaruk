@@ -404,3 +404,17 @@ It's the only way to check production before it has the domain, and useful for t
 29 December 2026 · John
 
 Much of the setup is only in Cloudflare and GitHub, and an agent did most of it through their APIs, so there'd be nothing to follow if it had to be done again. The launch checklist will be deleted after launch, so it can't be the only record. Anyone who changes a setting has to update the README at the same time.
+
+## 61. Deploy the old site from an `old-site` branch
+
+29 December 2026 · John
+
+We'd planned to turn off its deployments when the rewrite reached `main`. This way, an urgent fix before the launch only needs a push.
+
+## 62. Ignore major versions of FullCalendar and Node's types
+
+29 December 2026 · Claude, for John · not yet reviewed
+
+Dependabot would have proposed FullCalendar 7 on the first day. It no longer uses the same packages, so it can't install beside the one that draws our calendars. The update would have failed for ever, held up ical.js in the same group, and reminded John every two weeks. Security updates aren't affected.
+
+Other major versions still merge by themselves if the tests pass, as before.

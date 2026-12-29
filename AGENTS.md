@@ -2,11 +2,11 @@
 
 See `README.md` for project setup, and `docs/spec.md` for how the site works and why. This file covers what is easy to get wrong.
 
-**This branch is a rewrite that isn't live yet.** The live site is a Next.js app on Cloudflare Pages, built from `main`. See `AGENTS.md` there before changing it.
+**This code isn't live yet.** cicalendar.uk still runs the old site, a Next.js app on Cloudflare Pages, from the `old-site` branch. See `AGENTS.md` there before changing it, but it deploys from `old-site` now, not `main`. The [launch checklist](docs/spec.md#launch-checklist) says what's left.
 
 ## Rules
 
-- **Pushing to `main` deploys to production.** Only do so when explicitly asked, after checking the change on staging.
+- **Pushing to `main` deploys to production,** `cicalendaruk-production`. **Pushing to `old-site` deploys to cicalendar.uk,** until the launch. Only push to either when explicitly asked. For `main`, check the change on staging first.
 - **Ask before changing anything in Cloudflare** (settings, variables, DNS, KV, deployments).
 - **Keep supporting every existing `/subscribe.ics` URL.** People's calendar apps are subscribed to them. They're listed in `src/config.ts`, along with the `/feeds/*.ics` ones that other websites import.
 - **Record any change to Cloudflare's or GitHub's settings in [README.md](README.md#setting-up-from-scratch) at the same time,** however you make it. That's the only way to rebuild the site, or to know why a setting is there. Temporary changes while exploring don't need recording, as long as they really have been undone.
@@ -75,7 +75,7 @@ Pushing any other branch creates a preview, at an address like `<branch>-cicalen
 
 After deploying, check a page, `/events/bristol.json?refresh=`, and a subscription. All events are processed again, so new events can take a few seconds.
 
-Each push also makes Cloudflare Pages try to build a preview, which fails. That's expected until the old site is gone.
+Pushing to `old-site` also makes staging try to build a preview of it, which fails. That's harmless.
 
 ## Logs
 

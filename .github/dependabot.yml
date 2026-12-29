@@ -10,6 +10,13 @@ updates:
     # security updates, so the workflow waits too.
     cooldown:
       default-days: 3
+    ignore:
+      # Version 7 has different packages, so this would never install.
+      - dependency-name: "@fullcalendar/*"
+        update-types: ["version-update:semver-major"]
+      # These should match the version of Node in .nvmrc.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     # choose-update.ts recognises "site-security" by name.
     groups:
       site:

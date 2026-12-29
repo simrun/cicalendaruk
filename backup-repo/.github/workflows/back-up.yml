@@ -57,18 +57,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check that the site's dependency updates still run every day
+      - name: Check that the site's dependency updates still work
         run: |
           if [ "$BRANCH" != main ]; then
             echo "They only start once the site is on main"
             exit
           fi
           state=$(gh api "$WORKFLOW" --jq .state)
-          recent=$(gh api "$WORKFLOW/runs?per_page=1" --jq \
+          recent=$(gh api "$WORKFLOW/runs?status=success&per_page=1" --jq \
             'any(.workflow_runs[]; now - (.created_at | fromdate) < 3 * 86400)')
-          echo "State: $state. Ran in the last 3 days: $recent"
+          echo "State: $state. Succeeded in the last 3 days: $recent"
           if [ "$state" != active ] || [ "$recent" != true ]; then
-            echo "::error::Dependency updates have stopped. Turn them back on at https://github.com/simrun/cicalendaruk/actions/workflows/merge-dependency-updates.yml"
+            echo "::error::Dependency updates have stopped working. See if they are turned off or failing at https://github.com/simrun/cicalendaruk/actions/workflows/merge-dependency-updates.yml"
             exit 1
           fi
         env:

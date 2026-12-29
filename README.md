@@ -5,7 +5,7 @@ UK Contact Improvisation Calendar
 - [Spec](docs/spec.md): how the site works, and why
 - [Decision log](docs/decisions.md): what was decided, by whom, and why
 
-**This branch is a rewrite that isn't live yet.** The live site is built from `main`.
+**This code isn't live yet.** [cicalendar.uk](https://cicalendar.uk) still runs the old site, from the `old-site` branch. This replaces it at the end of the [launch checklist](docs/spec.md#launch-checklist).
 
 ## Development
 
@@ -20,12 +20,18 @@ Run `npm run check` and `npm test` before pushing.
 
 ## Deployment
 
-The site runs on Cloudflare Workers, as two separate copies. Pushing to a branch deploys it:
+The site runs on Cloudflare Workers, as two separate copies. Until the launch, the old site is also still running, on Cloudflare Pages. Pushing to a branch deploys it:
 
-| Branch    | Worker                    | Address                                                                                                            |
-| --------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `staging` | `cicalendaruk-staging`    | [cicalendaruk-staging.ci-calendar-uk-b2f.workers.dev](https://cicalendaruk-staging.ci-calendar-uk-b2f.workers.dev) |
-| `main`    | `cicalendaruk-production` | Nothing yet. See the [launch checklist](docs/spec.md#launch-checklist)                                             |
+| Branch     | What it deploys                            | Address                                                                                                                  |
+| ---------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `staging`  | The Worker `cicalendaruk-staging`          | [cicalendaruk-staging.ci-calendar-uk-b2f.workers.dev](https://cicalendaruk-staging.ci-calendar-uk-b2f.workers.dev)       |
+| `main`     | The Worker `cicalendaruk-production`       | [cicalendaruk-production.ci-calendar-uk-b2f.workers.dev](https://cicalendaruk-production.ci-calendar-uk-b2f.workers.dev) |
+| `old-site` | The old site: Pages project `cicalendaruk` | [cicalendar.uk](https://cicalendar.uk), until the launch                                                                 |
+
+**To fix something:**
+
+- **On cicalendar.uk, before the launch:** push to `old-site`. It's a separate app, with its own `README.md` and `AGENTS.md`. Those still say that it deploys from `main`, which is no longer true.
+- **On the new site:** push to `staging`, check it there, then push to `main`.
 
 [AGENTS.md](AGENTS.md#staging) explains how to use staging and previews. Most settings are in `wrangler.jsonc`, and the rest are below.
 
@@ -45,7 +51,7 @@ In the dashboard, the account needs:
 - **Always Use HTTPS** turned on for `cicalendar.uk`, under **SSL/TLS > Edge Certificates**. Calendar apps often turn a `webcal://` address into `http://`, and the Worker answers that without redirecting. Cloudflare's redirects don't count towards the Worker's daily limit.
 - **A workers.dev subdomain,** shown on the **Workers & Pages** page. Ours is `ci-calendar-uk-b2f`. A new account would have a different one. In this repo, only the table above mentions it, but maintainers' bookmarks will too.
 
-The registrar was Namecheap when the domain was added to Cloudflare. We haven't recorded who can sign in there and renew it. **Please add their first name here.**
+The registrar was Namecheap when the domain was added to Cloudflare. John/Sim can sign in there to renew it.
 
 **To check** Always Use HTTPS, once the domain works, each of these should print `301` and the same address with `https://`:
 
@@ -218,4 +224,4 @@ GitHub only runs the update workflow from the default branch, which has to be `m
 
 **To check:** under **Actions**, run "Merge dependency updates". It should succeed, even if there's nothing to merge.
 
-As of 29 December 2026, `main` has no protection or rules, but we haven't been able to check the other settings, and `MAINTAINERS` and Dependabot's are due to be set during the launch. **(unverified)**
+As of 29 December 2026, `main` has no protection or rules. We haven't been able to check the other settings, and `MAINTAINERS` and Dependabot's haven't been set yet. **(unverified)**
