@@ -52,6 +52,11 @@ const BLOCKED_FOR = 15 * MINUTE;
  * does less harm than losing part of our history.
  */
 const EXPIRES_AFTER = 30 * DAY;
+/**
+ * If saving a feed fails this many times without getting anywhere, leave it for
+ * BLOCKED_FOR, in case something in it always fails.
+ */
+const MAX_FAILED_SAVES = 3;
 /** If a feed is still empty after this long, it's probably deliberate. */
 const TRUST_EMPTY_AFTER = 7 * DAY;
 /** Email if this many events vanish at once. */
@@ -64,7 +69,8 @@ const HORIZON = 396 * DAY; // 13 months
 // that should each take a few ms, saving after each one. If Cloudflare stops us
 // partway, an alarm continues from the last step that was saved. The clock
 // doesn't advance while code is running, so we count steps instead of time.
-const EVENTS_PER_STEP = 10;
+const CHANGES_PER_STEP = 10;
+const EVENTS_PER_STEP = 25;
 const STEPS_PER_RUN = 40;
 
 /** During an import, wait this long for more before rebuilding any outputs. */
@@ -72,6 +78,8 @@ const IMPORT_PAUSE = 5 * SECOND;
 
 /** Rows can't exceed 2 MB, and a character can take up to 3 bytes. */
 const MAX_CHUNK = 600_000;
+/** In bytes. In 2026 the largest feed was 242 KB. */
+const MAX_NEW_TEXT = 1_800_000;
 
 type State = "live" | "past";
 type Format = "json" | "ics";
@@ -88,6 +96,16 @@ type FeedRow = {
   empty_since: number | null;
   /** 1 while saving changes, so that nobody sees half of them. */
   saving: number;
+  /**
+   * While `saving`, the text that the changes came from, and when that was
+   * fetched. If we're stopped, we can finish without fetching it again. Null if
+   * it's too large to keep.
+   */
+  new_text: string | null;
+  new_text_at: number | null;
+  /** How often saving has failed since it last got anywhere, and when. */
+  failed_saves: number;
+  failed_at: number | null;
   time_zones: string;
 };
 
@@ -311,11 +329,14 @@ export class CalendarStore extends DurableObject<Env> {
             AND (checked_at IS NULL OR checked_at <= ?)
             AND name NOT IN
               (SELECT feed FROM failures WHERE location = ? AND until > ?)
+            AND NOT (failed_saves >= ? AND failed_at > ?)
           ORDER BY checked_at`,
         JSON.stringify(candidates),
         now - maxAge,
         location,
         now,
+        MAX_FAILED_SAVES,
+        now - BLOCKED_FOR,
       )
       .toArray()
       .map(({ name }) => name)
@@ -343,7 +364,10 @@ export class CalendarStore extends DurableObject<Env> {
     return this.#attemptedAt.get(feed) ?? 0;
   }
 
-  /** Also for when saving fails. Lets another location try straight away. */
+  /**
+   * For when the feed's website refused, or didn't send a calendar. Lets another
+   * location try straight away.
+   */
   fetchFailed(feed: FeedName, location: string): void {
     this.#sql.exec(
       "INSERT OR REPLACE INTO failures (location, feed, until) VALUES (?, ?, ?)",
@@ -352,6 +376,24 @@ export class CalendarStore extends DurableObject<Env> {
       this.now() + BLOCKED_FOR,
     );
     this.#attemptedAt.delete(feed);
+  }
+
+  /**
+   * For when we got the feed, but failed or were stopped while saving it. That's
+   * not the location's fault, so anyone can try again straight away.
+   */
+  saveFailed(feed: FeedName): void {
+    this.#countFailedSave(feed);
+    this.#attemptedAt.delete(feed);
+  }
+
+  #countFailedSave(feed: FeedName): void {
+    this.#sql.exec(
+      `UPDATE feeds SET failed_saves = failed_saves + 1, failed_at = ?
+        WHERE name = ?`,
+      this.now(),
+      feed,
+    );
   }
 
   /**
@@ -379,20 +421,35 @@ export class CalendarStore extends DurableObject<Env> {
       return false;
     }
     await this.#oneAtATime(async () => {
-      // Don't let a slow fetch undo a more recent one.
-      if (startedAt < (this.#feed(feed).checked_at ?? 0)) return;
+      // Don't let a slow fetch undo a more recent one, even if that's half saved.
+      const { checked_at, new_text_at } = this.#feed(feed);
+      if (startedAt < Math.max(checked_at ?? 0, new_text_at ?? 0)) return;
       await this.#saveChanges(feed, text, startedAt);
       await this.#work();
     });
     return true;
   }
 
+  /** Finishes saving changes, after we were stopped partway. */
+  async #resumeSaving({ name, new_text, new_text_at }: FeedRow): Promise<void> {
+    // Count it first, in case it stops us again. Saving anything resets this.
+    this.#countFailedSave(name);
+    await this.ctx.storage.sync();
+    try {
+      await this.#saveChanges(name, new_text!, new_text_at!);
+    } catch (error) {
+      console.error("Couldn't finish saving", name, error);
+    }
+  }
+
+  /** @param startedAt When it was fetched, even if that was a while ago. */
   async #saveChanges(
     feed: FeedName,
     text: string,
     startedAt: number,
   ): Promise<void> {
-    const now = this.now();
+    // All of its changes get this time, even if we're stopped partway.
+    const now = startedAt;
     const { events, timeZones } = splitCalendar(text);
     const previous = this.#feed(feed);
 
@@ -510,8 +567,19 @@ export class CalendarStore extends DurableObject<Env> {
       ...expired.map((uid) => [uid, "expired"] as const),
       ...removed.map((uid) => [uid, "removed"] as const),
     ];
-    if (changes.length > EVENTS_PER_STEP) {
-      this.#sql.exec("UPDATE feeds SET saving = 1 WHERE name = ?", feed);
+    if (
+      changes.length > CHANGES_PER_STEP &&
+      previous.new_text_at !== startedAt
+    ) {
+      const canKeep = encode(text).length <= MAX_NEW_TEXT;
+      this.#sql.exec(
+        `UPDATE feeds SET saving = 1, new_text = ?, new_text_at = ?
+          WHERE name = ?`,
+        canKeep ? text : null,
+        canKeep ? startedAt : null,
+        feed,
+      );
+      await this.#setAlarm(Date.now() + 30 * SECOND);
     }
     // Save both versions of an event that moved together. Otherwise, if we were
     // stopped between them, we couldn't tell that it had moved.
@@ -521,12 +589,16 @@ export class CalendarStore extends DurableObject<Env> {
     for (const group of groups.values()) {
       step.push(...group);
       left -= group.length;
-      if (step.length < EVENTS_PER_STEP && left > 0) continue;
+      if (step.length < CHANGES_PER_STEP && left > 0) continue;
       const current = step;
       this.ctx.storage.transactionSync(() => {
         for (const [uid, change] of current) {
           this.#apply(feed, uid, change, events.get(uid) ?? null, now);
         }
+        this.#sql.exec(
+          "UPDATE feeds SET failed_saves = 0 WHERE name = ? AND failed_saves > 0",
+          feed,
+        );
       });
       step = [];
       // If we're stopped after this, the next refresh finds the other changes.
@@ -536,6 +608,7 @@ export class CalendarStore extends DurableObject<Env> {
       changes.length > 0 || previous.checked_at === null || previous.saving;
     this.#sql.exec(
       `UPDATE feeds SET checked_at = ?1, empty_since = ?2, saving = 0,
+        new_text = NULL, new_text_at = NULL, failed_saves = 0,
         time_zones = ?3,
         shown_at = iif(?4 OR next_output IS NOT NULL, shown_at, ?1),
         next_output = iif(?4, 0, next_output)
@@ -913,7 +986,7 @@ export class CalendarStore extends DurableObject<Env> {
     }
     for (const output of allOutputs) {
       const { checked_at, saving } = this.#feed(output.feed);
-      // If only half of its changes are saved, the next refresh does this.
+      // If only half of its changes are saved, this happens once they all are.
       if (checked_at === null || saving) continue;
       await this.#buildOutput(output);
       await this.#stepSaved();
@@ -973,6 +1046,14 @@ export class CalendarStore extends DurableObject<Env> {
           if (!last) this.#allOutputsChanged();
         });
     }
+
+    const [unsaved] = this.#sql
+      .exec<FeedRow>(
+        "SELECT * FROM feeds WHERE new_text IS NOT NULL AND failed_saves < ? LIMIT 1",
+        MAX_FAILED_SAVES,
+      )
+      .toArray();
+    if (unsaved) return () => this.#resumeSaving(unsaved);
 
     // Don't replace what we have until all of a feed's changes are ready.
     const [feed] = this.#sql

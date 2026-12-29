@@ -162,6 +162,7 @@ test("changes that are only partly saved aren't shown the next day", async () =>
   await site.advance(15 * MINUTE);
   await site.events("bristol", "LHR").catch(() => {});
   await site.stopAfter(0);
+  await loseNewText();
   // Tomorrow it's rebuilt anyway, but it isn't ready.
   site.feeds.fault = "error";
   await site.advance(DAY);
@@ -298,6 +299,7 @@ test("existing steps for upgrading the database haven't changed", () => {
     "c05ca85bcac20965",
     "4ee746a1d20d3ef5",
     "941b3bdea8f69183",
+    "50940559043bc0d6",
   ]);
 });
 
@@ -312,7 +314,7 @@ test("restarting doesn't repeat upgrades or lose anything", async () => {
   assert.equal(Number(value), upgrades.length);
 });
 
-for (const from of [1, 4, 5]) {
+for (const from of [1, 4, 6]) {
   test(`a database after upgrade ${from} is upgraded`, async () => {
     const old = bookwhenEvent("x", "s1", "Old", "20261201");
     const future = bookwhenEvent("x", "s2", "Future", "20270301");
@@ -569,7 +571,7 @@ test("processing everything finishes even if it's always stopped", async () => {
     await (await site.store()).runAlarm().catch(() => {});
     await checkComplete();
   }
-  assert.ok(stops > 10, `${stops} stops`);
+  assert.ok(stops > 5, `${stops} stops`);
   await site.finishWork();
   assert.deepEqual(await results(), before);
 });
@@ -651,12 +653,158 @@ test("a deployment while changes are half saved finishes them", async () => {
   await site.advance(15 * MINUTE);
   await site.events("bristol", "LHR").catch(() => {});
   await site.stopAfter(0);
+  await loseNewText();
   await (await site.store()).forgetVersion();
   await (await site.store()).restart().catch(() => {});
   for (let i = 0; i < 5; i++) await (await site.store()).runAlarm();
   assert.deepEqual(await site.shown("bristol"), shown);
   await site.advance(15 * MINUTE);
   assert.equal((await site.shown("bristol", "MAN")).length, 95);
+});
+
+/** As if the feed was too large to keep while saving it. */
+async function loseNewText(): Promise<void> {
+  const [{ kept }] = await site.query<{ kept: number }>(
+    "SELECT count(*) AS kept FROM feeds WHERE new_text IS NOT NULL",
+  );
+  assert.equal(kept, 1);
+  await site.query("UPDATE feeds SET new_text = NULL, new_text_at = NULL");
+}
+
+/** Refreshes Bristol, but stops after saving 10 changes. */
+async function stopPartway(): Promise<void> {
+  await site.stopAfter(1);
+  await site.events("bristol", "LHR").catch(() => {});
+  await site.stopAfter(0);
+}
+
+const historyOf = async () =>
+  (await site.history("bristol-manual"))
+    .map(({ change, uid }) => `${change} ${uid}`)
+    .sort();
+
+test("the alarm finishes a large change without another fetch", async () => {
+  site.feeds.events.set("bristol-manual", [jam]);
+  await site.events("bristol", "LHR");
+  site.feeds.events.set("bristol-manual", many(55));
+  await site.advance(MINUTE);
+  const fetchedAt = new Date(site.now).toISOString();
+  await stopPartway();
+  assert.deepEqual(await site.shown("bristol"), ["2026-12-18T19:00:00 Jam"]);
+  const requests = site.feeds.requests.length;
+  assert.equal(await (await site.store()).hasAlarm(), true);
+
+  // It's still as if everything happened when it was fetched.
+  await site.advance(MINUTE);
+  await site.finishWork();
+  assert.equal(site.feeds.requests.length, requests);
+  const { feeds } = await site.events("bristol");
+  assert.equal(feeds[0].events!.length, 55);
+  assert.equal(feeds[0].checked, fetchedAt);
+  const history = await site.history("bristol-manual");
+  assert.equal(history.length, 1 + 55 + 1);
+  assert.ok(history.slice(1).every(({ at }) => at === fetchedAt));
+  const [{ saving, new_text }] = await site.query<Record<string, unknown>>(
+    "SELECT saving, new_text FROM feeds WHERE name = 'bristol-manual'",
+  );
+  assert.deepEqual([saving, new_text], [0, null]);
+});
+
+test("a large change finishes even if it's always stopped", async () => {
+  site.feeds.events.set("bristol-manual", many(75));
+  await site.stopAfter(1);
+  await site.events("bristol", "LHR").catch(() => {});
+  for (let i = 0; i < 20; i++) {
+    await (await site.store()).runAlarm().catch(() => {});
+  }
+  assert.equal(site.feeds.requests.length, 1);
+  assert.equal((await site.shown("bristol")).length, 75);
+  await site.stopAfter(0);
+  await site.finishWork();
+  assert.equal((await historyOf()).length, 75);
+});
+
+test("a newer copy replaces one that's half saved", async () => {
+  site.feeds.events.set("bristol-manual", many(50));
+  await stopPartway();
+  const older = site.feeds.text("bristol-manual");
+  const olderAt = site.now;
+  // Only some of these were saved, and others are only in the newer copy.
+  const newer = [...many(50).slice(5, 40), ...many(5, "Newer")];
+  site.feeds.events.set("bristol-manual", newer);
+  await site.advance(15 * MINUTE);
+  await stopPartway();
+  // The older copy arriving late doesn't matter.
+  await (
+    await site.store()
+  ).save("bristol-manual", new Response(older).body! as never, "LHR", olderAt);
+  await site.finishWork();
+  const { feeds } = await site.events("bristol");
+  assert.equal(feeds[0].events!.length, 40);
+  assert.equal(feeds[0].checked, new Date(site.now).toISOString());
+  const history = await historyOf();
+  assert.equal(new Set(history).size, history.length);
+  // Some that were saved from the older copy have to be removed again.
+  const removed = history.filter((row) => row.startsWith("removed")).length;
+  assert.ok(removed > 0);
+  assert.equal(history.length, 40 + removed * 2);
+});
+
+/** Makes saving an event fail, as a bug might. */
+const breakSaving = () =>
+  site.query(`CREATE TRIGGER broken BEFORE INSERT ON events
+    WHEN NEW.uid = 'bad@google.com'
+    BEGIN SELECT RAISE(ABORT, 'Broken by test'); END`);
+const bad = event("bad@google.com", "Bad", "20270101", "20270102");
+
+test("failing to save doesn't stop a location from trying again", async () => {
+  site.feeds.events.set("bristol-manual", [jam, bad]);
+  await breakSaving();
+  await site.events("bristol", "LHR");
+  await site.query("DROP TRIGGER broken");
+  assert.equal((await site.shown("bristol", "LHR")).length, 2);
+  assert.equal(site.feeds.requests.length, 2);
+});
+
+for (const [size, events] of [
+  ["small", [jam, bad]],
+  ["large", [...many(30), bad]],
+] as const) {
+  test(`a ${size} change that never saves doesn't cause endless fetches`, async () => {
+    site.feeds.events.set("bristol-manual", [...events]);
+    await breakSaving();
+    const visit = async (times: number) => {
+      const before = site.feeds.requests.length;
+      for (let i = 0; i < times; i++) {
+        await site.events("bristol", ["LHR", "MAN", "CDG"][i % 3]);
+        await (await site.store()).runAlarm();
+        // Not even if it restarts, which loses what's in memory.
+        await (await site.store()).restart().catch(() => {});
+        await site.advance(11_000);
+      }
+      return site.feeds.requests.length - before;
+    };
+    const first = await visit(20);
+    assert.ok(first >= 1 && first <= 3, `${first} fetches`);
+    await site.advance(15 * MINUTE);
+    assert.equal(await visit(20), 1);
+
+    await site.query("DROP TRIGGER broken");
+    await site.advance(15 * MINUTE);
+    await site.events("bristol", "LHR");
+    await site.finishWork();
+    assert.equal((await site.shown("bristol")).length, events.length);
+    const history = await historyOf();
+    assert.equal(history.length, events.length);
+  });
+}
+
+test("a change that never saves doesn't keep an alarm running", async () => {
+  site.feeds.events.set("bristol-manual", [...many(30), bad]);
+  await breakSaving();
+  await site.events("bristol", "LHR");
+  for (let i = 0; i < 3; i++) await (await site.store()).runAlarm();
+  assert.equal(await (await site.store()).hasAlarm(), false);
 });
 
 test("half-saved changes appear even if nothing else changes", async () => {
@@ -669,6 +817,7 @@ test("half-saved changes appear even if nothing else changes", async () => {
   await site.advance(15 * MINUTE);
   await site.events("bristol", "LHR").catch(() => {});
   await site.stopAfter(0);
+  await loseNewText();
   // The organiser deletes exactly those that weren't saved.
   site.feeds.events.set("bristol-manual", [...before, ...other.slice(0, 10)]);
   await site.advance(15 * MINUTE);

@@ -130,4 +130,11 @@ export const upgrades: string[] = [
   `,
   // Replaced by "progress".
   "DELETE FROM meta WHERE key IN ('version', 'position')",
+  `
+  -- For finishing a change that was stopped partway. See FeedRow.
+  ALTER TABLE feeds ADD new_text TEXT;
+  ALTER TABLE feeds ADD new_text_at INTEGER;
+  ALTER TABLE feeds ADD failed_saves INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE feeds ADD failed_at INTEGER;
+  `,
 ];

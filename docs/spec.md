@@ -115,16 +115,16 @@ If a page ever needs more feeds than that, it could ask for a few at a time in s
 
 ### Work in small, saved steps
 
-Large jobs, such as a feed's first copy, a new filter or a big change, process 10 events at a time.
+Large jobs are done in steps. Saving changes to a feed takes 10 events at a time, and processing everything again after a deployment takes 25.
 
-**How long that takes** depends on whether the code has already run since the Durable Object started. With staging's real events on a development machine, 10 took about 1.1 ms once it had, and all 921 took about 130 ms. But the first 10 took about 20 ms, because JavaScript is slow until it has been compiled and optimised. Smaller batches wouldn't change that. Cloudflare is slower: on staging, processing all 1,100 or so events and rebuilding every output took just under 480 ms, nearly all in one call. It didn't stop that.
+**How long that takes** depends on whether the code has already run since the Durable Object started. With staging's real events on a development machine, 10 took about 1.1 ms once it had, and all 921 took about 130 ms. But the first 10 took about 20 ms, because JavaScript is slow until it has been compiled and optimised. Smaller batches wouldn't change that. Cloudflare is slower: on staging, processing all 1,100 or so events and rebuilding every output took just under 480 ms, nearly all in one call. It didn't stop that. From 26 to 28 December 2026, 362 Durable Object calls on staging used more than 10 ms, 44 used more than 100 ms, and the longest used 447 ms. All succeeded. Cloudflare's documents give 30 seconds as the default limit for Durable Objects, but also say that the Workers plan's limits apply, so we don't rely on having more than 10 ms.
 
 - **Save after every batch, and keep going** for up to about 200 ms of work per run. Schedule a Durable Object alarm for whatever is left.
 - **If Cloudflare stops a run early, finished batches are kept.** So if the limit fell to 10 ms, big jobs would take more runs instead of failing.
-- **Process events as they're saved,** which writes fewer rows than saving them first. If that's [stopped partway](#if-a-large-change-is-stopped-partway), it needs another fetch to finish, but only when more than 10 events change at once.
+- **Process events as they're saved,** which writes fewer rows than saving them first. When more than 10 change at once, we also keep the feed's text until they're all saved, in case we're [stopped partway](#if-a-large-change-is-stopped-partway).
 - **Keep serving the previous version of a feed until all of its changes are ready,** so nobody sees half of them.
 - **Process everything again after each deployment,** in case the code, filters or regions changed. Nobody has to remember to trigger it. It only writes results that are different, and two rows to say that it has started and finished. Cloudflare counts changing a secret as a deployment, so this has to be cheap. See the [limit on rows written](#free-plan-limits).
-- **If that's stopped partway, take more care.** Normally its position is only in memory, so it has to start again. If the same version had started but not finished, it saves its position after every batch from then on, so that it always makes progress. That writes about 160 more rows. A newer version starts afresh.
+- **If that's stopped partway, take more care.** Normally its position is only in memory, so it has to start again. If the same version had started but not finished, it saves its position after every batch from then on, so that it always makes progress. That writes about 100 more rows. A newer version starts afresh.
 - **Count batches, not time.** On Cloudflare the clock doesn't move while code is running, so the code can't measure its own CPU use.
 - **`await` storage between batches.** Writes with no `await` between them are saved as a single unit, so a stopped run could lose them all.
 - **Schedule the alarm before starting,** and reschedule it in the handler: Cloudflare retries a failed alarm only 6 times.
@@ -137,15 +137,19 @@ Saving progress after a CPU limit is **(unverified)**, because the local runtime
 
 This is when more than 10 events in a feed change at once, such as in its first copy, and Cloudflare stops us before they're all saved.
 
-- **What's saved:** the batches that finished. Each saves its events and their entries for the history together. We also save that the feed is half done, and don't change when we last got a complete copy.
+- **What's saved:** the batches that finished, the feed's new text, and when we fetched it. Each batch saves its events and their entries for the history together. When we last got a complete copy doesn't change yet.
 - **What visitors see:** the feed as it was before, on pages and in subscriptions, as neither is rebuilt until every change is saved. If it was the feed's first copy, pages say that they couldn't load those events, and subscriptions that need them return an error.
-- **What finishes it:** the next fetch of that feed. The alarm can't, because the rest of the changes were only in memory.
-  - Usually that's the next visitor to a page that shows the feed. They can't use the same Cloudflare location for 15 minutes, as it counts as having failed.
-  - Otherwise it's the timer, once our last complete copy is 30 minutes old. So it normally takes up to 35 minutes from that copy, or about 50 if the timer was what got stopped.
-- **Why nothing is lost:** a feed always contains all of its events, so the next fetch finds whatever is still different. The one exception is a change that the organiser undoes before then, which the history never sees.
-- **Why nothing is recorded twice:** the next fetch is compared with the events that were saved, so those look unchanged. As an event and its history entry are saved together, neither can exist without the other. Both versions of an event that [moved](#copied-and-moved-bookwhen-events) are also saved together, so that it still looks like a move.
+- **What finishes it:** an alarm, after about 30 seconds. It carries on from the saved text, so nobody has to visit and nothing is fetched again. It uses the time of the original fetch, so the page shows the right age, and events don't count as [late](#copied-and-moved-bookwhen-events) just because we were.
+- **If someone fetches a newer copy first,** we use that and forget the older one.
+- **Why nothing is lost or recorded twice:** the text is compared with the events that were saved, so those look unchanged, and anything else is still different. As an event and its history entry are saved together, neither can exist without the other. Both versions of an event that moved are also saved together, so that it still looks like a move. If a newer copy is used instead, the history doesn't get any changes that were only in the older one.
 
-If it's stopped after everything is saved, but before pages and subscriptions are rebuilt, the alarm finishes it without another fetch.
+**A feed over 1.8 MB can't be kept,** as rows can't exceed 2 MB. The largest is 242 KB. One that large would need another fetch to finish: the next visitor's, or the timer's once our last complete copy is 30 minutes old.
+
+If we're stopped after everything is saved, but before pages and subscriptions are rebuilt, an alarm finishes that too.
+
+#### If saving keeps failing
+
+If we fetched a feed but couldn't save it, that's our fault, not the location's. So the location isn't avoided, and the next request can try straight away. But if saving fails 3 times in a row without getting anywhere, such as because of a bug, we leave that feed for 15 minutes before each new attempt. Otherwise every visit would fetch it again. This is saved, so it survives restarts. After a day, the usual alert says that the feed hasn't updated.
 
 #### What we've measured
 
@@ -432,7 +436,7 @@ When adding a test for something important, break the code on purpose to check t
 | What happens                                            | Rows           | Depends on                                                         |
 | ------------------------------------------------------- | -------------- | ------------------------------------------------------------------ |
 | Deployment that doesn't change any results, or a secret | about 5        | Nothing                                                            |
-| The same, if it's stopped partway                       | about 160 more | One for every 10 events, and 2–4 for each feed on each page        |
+| The same, if it's stopped partway                       | about 100 more | One for every 25 events, and 2–4 for each feed on each page        |
 | Deployment that changes every event's result            | about 1,150    | One for each event, and a few for each feed                        |
 | Refreshing a feed that hasn't changed                   | 1              | Feeds: 10 are refreshed every 30 minutes, so 480 a day             |
 | Someone opening a page                                  | up to 7        | Feeds on the page, if they were last refreshed over 10 seconds ago |

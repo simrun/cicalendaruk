@@ -380,7 +380,15 @@ John preferred to keep the position in memory, and only save when it starts and 
 **Other changes** also reduce writes:
 
 - **Refreshing an unchanged feed writes 1 row, not 3.** When we last asked for a feed is only kept in memory. Losing it might cause an extra fetch.
-- **Adding events writes about 4 rows each, not 10–15.** Events are processed as they're saved, and an import rebuilds outputs once at the end. The cost is that a large change which is stopped partway [needs another fetch](spec.md#if-a-large-change-is-stopped-partway).
+- **Adding events writes about 4 rows each, not 10–15.** Events are processed as they're saved, and an import rebuilds outputs once at the end. To [finish if it's stopped](spec.md#if-a-large-change-is-stopped-partway), a large change also keeps the feed's text until it's saved.
 - **Editing an event writes about 16, not 60.** Each feed has one number saying which output to build next, instead of a row for each output.
 
 The [spec](spec.md#free-plan-limits) has the current figures.
+
+## 58. Finish a change that was stopped without fetching the feed again
+
+28 December 2026 · John asked for this; the design session proposed how; Claude did the details
+
+We'd already fetched the text, so it shouldn't take another visitor, or up to 50 minutes, to finish saving it. Keeping it takes no extra writes, except one to set the alarm.
+
+John also pointed out that being stopped isn't the location's fault, so it shouldn't be avoided for 15 minutes. Claude chose to pause a feed for that long, everywhere, only after 3 failures in a row without saving anything.

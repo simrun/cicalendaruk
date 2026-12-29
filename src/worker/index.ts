@@ -188,15 +188,14 @@ async function refresh(
   );
   await Promise.all(
     chosen.map(async (feed) => {
-      const saved = await refreshFeed(env, feed, location, startedAt).catch(
-        (error) => {
-          console.error("Couldn't save feed", feed, error);
-          return false;
-        },
-      );
-      if (!saved) {
+      try {
+        const isCalendar = await refreshFeed(env, feed, location, startedAt);
+        if (!isCalendar) await getStore(env).fetchFailed(feed, location);
+      } catch (error) {
+        // We got the feed, so this is our fault and not the location's.
+        console.error("Couldn't save feed", feed, error);
         await getStore(env)
-          .fetchFailed(feed, location)
+          .saveFailed(feed)
           .catch(() => {});
       }
     }),

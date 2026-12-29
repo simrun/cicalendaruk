@@ -535,3 +535,47 @@ test("a restored site still knows which events were planned", async () => {
   const copy = make("s2", "Copy of: Workshop", "20270109");
   assert.deepEqual(await show(nextWorkshop, copy), [happened, next]);
 });
+
+for (const newer of [false, true]) {
+  test(`copies and moves are recognised after being stopped${newer ? ", and a newer copy" : ""}`, async () => {
+    const day = (i: number) => `202610${String(i + 1).padStart(2, "0")}`;
+    const dates = (id: string, title: string, time?: string) =>
+      Array.from({ length: 12 }, (_, i) => make(id, title, day(i), time));
+    const short = make("s3", "Short notice", "20270110");
+    const other = make("s4", "Other", "20270110");
+    await show(...dates("s1", "Jam"), ...dates("s2", "Class", "10:00"), other);
+    await goTo("2027-01-10T18:50:00");
+    await show(...dates("s1", "Jam"), ...dates("s2", "Class", "10:00"), other);
+
+    // Just before it starts, someone adds an event at short notice, corrects a
+    // class's times, and copies all of the jams.
+    await goTo("2027-01-10T18:59:00");
+    const after = [
+      ...dates("s5", "Silent jam"),
+      ...dates("s1", "Jam"),
+      ...dates("s2", "Class", "10:30"),
+      other,
+      short,
+    ];
+    site.feeds.events.set(FEED, [...after, stays]);
+    await site.stopAfter(1);
+    await site.events("brighton", "LHR").catch(() => {});
+    await site.stopAfter(0);
+
+    // It's finished after the short notice event started.
+    await goTo("2027-01-10T19:30:00");
+    if (newer) await show(...after, make("s6", "Another", "20270201"));
+    await site.finishWork();
+    const shown = visible(await site.shown("brighton"));
+    const count = (title: string) =>
+      shown.filter((event) => event.endsWith(` ${title}`)).length;
+    assert.equal(count("Jam"), 12);
+    assert.equal(count("Silent jam"), 0);
+    assert.equal(count("Class"), 12);
+    assert.ok(shown.includes("2026-10-01T10:30 Class"));
+    assert.equal(count("Short notice"), 1);
+    assert.equal(count("Other"), 1);
+    assert.equal(count("Another"), Number(newer));
+    await checkRestoring();
+  });
+}
