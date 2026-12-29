@@ -13,7 +13,7 @@ As of 29 December 2026, **the live site is still the old one**: a Next.js app on
 - **Past events** are only on staging so far. Production will get them from there.
 - **Dependency updates** are set up, but only take effect once they're on `main`.
 - **Backups** run every week, but only of staging.
-- **Production** has an empty database and Worker, but no secrets or connection to this repo yet. The [launch checklist](#launch-checklist) says what's left.
+- **Production** has an empty database, and an empty Worker with its secrets, but no connection to this repo yet. The [launch checklist](#launch-checklist) says what's left.
 - Things marked **(unverified)**.
 
 What the rewrite changes for people using the site:
@@ -476,7 +476,7 @@ How to move from the old site to this one. Do these in order, and delete this se
 5. **Create these in Cloudflare.** Nobody can see them yet. _Undo:_ delete them.
    - _Done on 29 December 2026._ Claude: a D1 database called `cicalendaruk-history-production`, in Western Europe like staging's. Its ID is in `wrangler.jsonc`.
    - _Done on 29 December 2026._ Claude: an empty Worker called `cicalendaruk-production`, with no routes, previews or `workers.dev` address. It answers 503.
-   - John: that Worker's secrets, which are `ALERTS_TO` and every `ICS_URL_*` in `src/config.ts`.
+   - _Done on 29 December 2026._ Claude: that Worker's secrets, which are `ALERTS_TO` and every `ICS_URL_*` in `src/config.ts`.
    - Claude: its connection to this repo, as described in the [README](../README.md#cloudflare-settings). Pushing to `main` before step 7 would make a build fail, which is harmless.
    - Claude: on `cicalendaruk-staging`, exclude `package.json` and `package-lock.json` from preview builds' watch paths (`path_excludes` in the API's `previews_base_config`), so that [Dependabot's branches don't get previews](#dependencies-and-updates). Check that pushing to `staging` still deploys. _Undo:_ remove them.
 6. **Stop Cloudflare Pages building `main`.** Otherwise the next step would try to replace the old site.
