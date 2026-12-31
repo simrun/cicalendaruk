@@ -13,3 +13,9 @@ test("staging never has a route, so it can't take over the live site", () => {
     assert.equal(rawConfig[key], undefined);
   }
 });
+
+test("alerts come from an address that Cloudflare lets us use", () => {
+  assert.deepEqual(rawConfig.send_email?.[0].allowed_sender_addresses, [
+    rawConfig.vars?.ALERTS_FROM,
+  ]);
+});

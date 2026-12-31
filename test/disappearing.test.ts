@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { bookwhenEvent, event } from "./fake-feeds.ts";
-import { intensive, jam, useSite } from "./helpers.ts";
+import { intensive, jam, many, useSite } from "./helpers.ts";
 import { DAY, MINUTE } from "./site.ts";
 
 const site = useSite();
@@ -81,6 +81,8 @@ test("a feed whose only event expires is empty, but not broken", async () => {
     await site.advance(wait);
     assert.equal((await site.shown("london", "LHR")).length, 1);
   }
+  await site.finishWork();
+  assert.deepEqual(await (await site.store()).emails(), []);
 });
 
 test("a feed's only event can be replaced", async () => {
@@ -112,6 +114,10 @@ test("if a feed becomes empty, its events are kept for a week", async () => {
     await site.advance(wait);
     assert.equal((await site.shown("brighton", "LHR")).length, 2);
   }
+  await site.finishWork();
+  const alert = "Every event vanished from brighton-movingstillness";
+  assert.deepEqual(await (await site.store()).emails(), [alert]);
+
   await site.advance(MINUTE);
   const remaining = ["2026-09-01T19:00:00 Old"];
   assert.deepEqual(await site.shown("brighton", "LHR"), remaining);
@@ -137,4 +143,24 @@ test("a feed that has always been empty is fine", async () => {
   assert.ok(feeds[0].checked);
   assert.deepEqual(feeds[0].events, []);
   assert.equal((await site.subscribe("bristol=all")).status, 200);
+  await site.finishWork();
+  assert.deepEqual(await (await site.store()).emails(), []);
+});
+
+test("losing 20 events sends an alert, but still hides them", async () => {
+  const emails = async () => (await site.store()).emails();
+  const all = many(60);
+  site.feeds.events.set("bristol-manual", all);
+  await site.events("bristol", "LHR");
+  site.feeds.events.set("bristol-manual", all.slice(19));
+  await site.advance(MINUTE);
+  assert.equal((await site.shown("bristol", "LHR")).length, 41);
+  await site.finishWork();
+  assert.deepEqual(await emails(), []);
+
+  site.feeds.events.set("bristol-manual", all.slice(39));
+  await site.advance(MINUTE);
+  assert.equal((await site.shown("bristol", "LHR")).length, 21);
+  await site.finishWork();
+  assert.deepEqual(await emails(), ["20 events vanished from bristol-manual"]);
 });

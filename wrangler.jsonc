@@ -23,6 +23,14 @@
       "database_id": "7a77ebe7-a48a-4956-aad1-b8eeaf2e6ad6",
     },
   ],
+  // Recipients are in the ALERTS_TO secret, as this repo is public.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["noreply@alerts.cicalendar.uk"],
+    },
+  ],
+  "vars": { "SITE": "staging", "ALERTS_FROM": "noreply@alerts.cicalendar.uk" },
   "version_metadata": { "binding": "VERSION" },
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true },

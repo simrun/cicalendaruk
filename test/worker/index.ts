@@ -1,5 +1,5 @@
 // The real Worker, with controls that let tests change the time, stop it
-// partway, and break its history.
+// partway, and break the things it depends on.
 import { regionConfig } from "../../src/config.ts";
 import type { Env } from "../../src/worker/env.ts";
 import worker from "../../src/worker/index.ts";
@@ -16,7 +16,9 @@ type Setting =
   | "step delay"
   | "times stopped"
   | "history down"
-  | "no history";
+  | "email down"
+  | "no history"
+  | "no email";
 
 export class CalendarStore extends RealStore {
   /** Since it last started, counted like Cloudflare's limits. */
@@ -48,6 +50,7 @@ export class CalendarStore extends RealStore {
     };
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS test_settings (key TEXT PRIMARY KEY, value);
+      CREATE TABLE IF NOT EXISTS test_emails (subject TEXT, body TEXT);
     `);
     const { HISTORY } = env;
     const isSet = (key: Setting) =>
@@ -64,6 +67,7 @@ export class CalendarStore extends RealStore {
     super(ctx, {
       ...env,
       HISTORY: isSet("no history") ? undefined : history,
+      SITE: "staging",
     });
     this.#rowsWritten = () => rows;
     this.#rowsRead = () => cursors.reduce((sum, c) => sum + c.rowsRead, 0);
@@ -104,6 +108,29 @@ export class CalendarStore extends RealStore {
   async restart(): Promise<void> {
     await this.ctx.storage.sync();
     this.ctx.abort("Stopped by test");
+  }
+
+  protected override canSendEmail(): boolean {
+    return !this.setting("no email");
+  }
+
+  protected override async sendEmail(
+    subject: string,
+    body: string,
+  ): Promise<void> {
+    if (this.setting("email down")) throw new Error("Email is down");
+    this.ctx.storage.sql.exec(
+      "INSERT INTO test_emails VALUES (?, ?)",
+      subject,
+      body,
+    );
+  }
+
+  emails(): string[] {
+    return this.ctx.storage.sql
+      .exec<{ subject: string }>("SELECT subject FROM test_emails")
+      .toArray()
+      .map(({ subject }) => subject);
   }
 
   rowsWritten(): number {

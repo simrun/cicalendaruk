@@ -394,6 +394,13 @@ test("the last good copy is kept while every location is blocked", async () => {
   assert.equal(feeds[0].events?.length, 1);
   assert.equal((await site.subscribe("bristol=all")).status, 200);
 
+  await site.finishWork();
+  const emails = async () =>
+    (await (await site.store()).emails()).filter((e) => e.includes("bristol"));
+  const alert = "bristol-manual hasn't updated for a day";
+  assert.deepEqual(await emails(), [alert]);
+
+  // Recovers, and can send another alert next time.
   site.feeds.fault = undefined;
   await site.advance(DAY);
   await site.events("bristol", "LHR");
@@ -401,4 +408,9 @@ test("the last good copy is kept while every location is blocked", async () => {
     (await site.events("bristol")).feeds[0].checked,
     new Date(site.now).toISOString(),
   );
+  site.feeds.fault = "error";
+  await site.advance(DAY);
+  await site.tick();
+  await site.finishWork();
+  assert.deepEqual(await emails(), [alert, alert]);
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { describeSite } from "../src/worker/alerts.ts";
 import { batchHistory, summarise } from "../scripts/batch-history.ts";
 import {
   bookwhenEvent,
@@ -9,7 +10,7 @@ import {
   type FakeEvent,
 } from "./fake-feeds.ts";
 import { intensive, jam, useSite } from "./helpers.ts";
-import { DAY, MINUTE, START } from "./site.ts";
+import { DAY, HOUR, MINUTE, START } from "./site.ts";
 
 const site = useSite();
 
@@ -25,7 +26,11 @@ test("history records every change, even while D1 is down", async () => {
   await site.advance(MINUTE);
   await site.events("bristol", "LHR");
   await store.runAlarm();
+  await site.advance(2 * HOUR);
+  await site.tick();
+  await store.runAlarm();
   assert.equal((await site.history()).length, 1);
+  assert.deepEqual(await store.emails(), ["Event history isn't being saved"]);
 
   await store.set("history down", 0);
   await site.finishWork();
@@ -55,6 +60,21 @@ test("history can't be changed, and retries don't repeat it", async () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].change, "added");
   assert.match(rows[0].ics!, /SUMMARY:Jam/);
+});
+
+test("alerts wait until email works", async () => {
+  const store = await site.store();
+  await store.set("email down", 1);
+  site.feeds.events.set("bristol-manual", [
+    { uid: "broken", lines: ["DTSTART:nonsense"] },
+  ]);
+  await site.events("bristol", "LHR");
+  await site.finishWork();
+  assert.deepEqual(await store.emails(), []);
+  await store.set("email down", 0);
+  await store.runAlarm();
+  await store.runAlarm();
+  assert.equal((await store.emails()).length, 1);
 });
 
 test("past events can be imported, but only with the token", async () => {
@@ -136,9 +156,30 @@ test("changes wait if the history is missing by mistake", async () => {
   await site.events("bristol", "LHR");
   // There's no point in trying over and over.
   assert.equal(await (await site.store()).hasAlarm(), false);
+  await site.advance(2 * HOUR);
+  await site.tick();
+  await (await site.store()).runAlarm();
+  const alert = "Event history isn't being saved";
+  assert.ok((await (await site.store()).emails()).includes(alert));
+
   await (await site.store()).set("no history", 0);
   await site.restart();
   assert.equal((await site.history("bristol-manual")).length, 1);
+});
+
+test("alerts wait, without retrying, until email is set up", async () => {
+  await (await site.store()).set("no email", 1);
+  site.feeds.events.set("bristol-manual", [
+    { uid: "broken", lines: ["DTSTART:nonsense"] },
+  ]);
+  await site.events("bristol", "LHR");
+  await site.finishWork();
+  assert.equal(await (await site.store()).hasAlarm(), false);
+  assert.deepEqual(await (await site.store()).emails(), []);
+  await (await site.store()).set("no email", 0);
+  await site.tick();
+  await (await site.store()).runAlarm();
+  assert.equal((await (await site.store()).emails()).length, 1);
 });
 
 /** A history with every kind of change, and what the site shows for it. */
@@ -399,4 +440,33 @@ test("restoring copes with an erased event, and rejects nonsense", async () => {
     body: "[]",
   });
   assert.equal(noToken.status, 404);
+});
+
+test("alerts say which site they're about", async () => {
+  const live = describeSite("production", "Problem", "Details.");
+  assert.equal(live.subject, "[Live site] Problem");
+  assert.match(live.text, /^Details\.\n\nThis is about the live site/);
+  const staging = describeSite("staging", "Problem", "Details.");
+  assert.equal(staging.subject, "[Staging] Problem");
+  assert.match(staging.text, /visitors to the live site aren't affected/);
+});
+
+test("maintainers can send a test alert", async () => {
+  const store = await site.store();
+  const send = async () => (await post("/admin/test-alert", null)).json();
+  assert.deepEqual(await send(), { sent: true, problem: null });
+  assert.deepEqual(await store.emails(), ["Test alert"]);
+  await store.set("email down", 1);
+  assert.deepEqual(await send(), {
+    sent: false,
+    problem: "Error: Email is down",
+  });
+  await store.set("no email", 1);
+  assert.deepEqual(await send(), {
+    sent: false,
+    problem: "Email isn't set up",
+  });
+  const noToken = await site.fetch("/admin/test-alert", { method: "POST" });
+  assert.equal(noToken.status, 404);
+  assert.equal((await post("/admin/other", null)).status, 404);
 });

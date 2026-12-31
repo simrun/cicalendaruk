@@ -205,6 +205,10 @@ test("one unreadable event doesn't affect the others", async () => {
   site.feeds.events.set("bristol-manual", [jam, broken]);
   assert.equal((await site.shown("bristol", "LHR")).length, 1);
   assert.equal((await site.subscribe("bristol=all")).status, 200);
+  await site.finishWork();
+  assert.deepEqual(await (await site.store()).emails(), [
+    "An event in bristol-manual couldn't be read",
+  ]);
 });
 
 test("filters hide events, including past ones, in one region", async () => {

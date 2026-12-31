@@ -10,6 +10,7 @@ export const upgrades: string[] = [
   -- See FeedRow in store.ts.
   CREATE TABLE feeds (
     name TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
     checked_at INTEGER,
     shown_at INTEGER,
     tokens_full_at INTEGER NOT NULL DEFAULT 0,
@@ -70,6 +71,13 @@ export const upgrades: string[] = [
     feed TEXT NOT NULL,
     until INTEGER NOT NULL,
     PRIMARY KEY (location, feed)
+  );
+  CREATE TABLE alerts (
+    problem TEXT PRIMARY KEY,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    raised_at INTEGER NOT NULL,
+    sent_at INTEGER
   );
   `,
 ];

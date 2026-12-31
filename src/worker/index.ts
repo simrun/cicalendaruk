@@ -239,8 +239,8 @@ async function refreshFeed(
 }
 
 /**
- * For maintainers. See scripts/import-past-events.ts and restore-history.ts.
- * Without the right token, it looks as if nothing is here.
+ * For maintainers. See scripts/import-past-events.ts, restore-history.ts and
+ * send-test-alert.ts. Without the right token, it looks as if nothing is here.
  */
 async function admin(
   request: Request,
@@ -251,6 +251,10 @@ async function admin(
   const actual = request.headers.get("Authorization") ?? "";
   if (request.method !== "POST" || !expected || !sameText(actual, expected)) {
     return notFound();
+  }
+  if (pathname === "/admin/test-alert") {
+    const problem = await getStore(env).sendTestEmail();
+    return Response.json({ sent: problem === null, problem });
   }
   const paths = ["/admin/import", "/admin/remove-imported", "/admin/restore"];
   if (!paths.includes(pathname)) return notFound();

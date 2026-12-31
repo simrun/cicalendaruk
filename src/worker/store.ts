@@ -13,6 +13,7 @@ import {
   type CalendarFile,
 } from "../config.ts";
 import type { RegionEvents } from "../api.ts";
+import { describeSite } from "./alerts.ts";
 import { compareCopies, findCopies, parseId } from "./bookwhen.ts";
 import type { Env } from "./env.ts";
 import {
@@ -67,6 +68,8 @@ const EXPIRES_AFTER = 30 * DAY;
 const MAX_FAILED_SAVES = 3;
 /** If a feed is still empty after this long, it's probably deliberate. */
 const TRUST_EMPTY_AFTER = 7 * DAY;
+/** Email if this many events vanish at once. */
+const MANY_EVENTS = 20;
 /** How far ahead to show repeating events. */
 const HORIZON = 396 * DAY; // 13 months
 
@@ -104,6 +107,7 @@ type FeedRow = {
   tokens_full_at: number;
   /** Which of its outputs to build next, or null if they're up to date. */
   next_output: number | null;
+  created_at: number;
   empty_since: number | null;
   /** 1 while saving changes, so that nobody sees half of them. */
   saving: number;
@@ -180,7 +184,11 @@ export class CalendarStore extends DurableObject<Env> {
     super(ctx, env);
     this.#upgradeDatabase();
     for (const name of feedNames) {
-      this.#sql.exec("INSERT OR IGNORE INTO feeds (name) VALUES (?)", name);
+      this.#sql.exec(
+        "INSERT OR IGNORE INTO feeds (name, created_at) VALUES (?, ?)",
+        name,
+        this.now(),
+      );
     }
     this.#startVersion();
   }
@@ -203,6 +211,18 @@ export class CalendarStore extends DurableObject<Env> {
     return Date.now();
   }
   protected async onStepSaved(): Promise<void> {}
+  protected canSendEmail(): boolean {
+    const { EMAIL, ALERTS_FROM, ALERTS_TO } = this.env;
+    return Boolean(EMAIL && ALERTS_FROM && ALERTS_TO);
+  }
+  protected async sendEmail(subject: string, text: string): Promise<void> {
+    const { EMAIL, ALERTS_FROM, ALERTS_TO, SITE } = this.env;
+    await EMAIL!.send({
+      from: { email: ALERTS_FROM!, name: "CI Calendar UK" },
+      to: ALERTS_TO!.split(",").map((address) => address.trim()),
+      ...describeSite(SITE, subject, text),
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // Reading
@@ -558,8 +578,22 @@ export class CalendarStore extends DurableObject<Env> {
     let emptySince: number | null = null;
     if (events.size === 0 && lost.length > 0) {
       emptySince = previous.empty_since ?? now;
+      this.#raise(
+        `empty:${feed}`,
+        `Every event vanished from ${feed}`,
+        `The ${feed} feed no longer has any events. That's probably a fault, so the site is still showing the ${lost.length} it had. If the feed is still empty after 7 days, the site will hide them.`,
+      );
       if (now - emptySince < TRUST_EMPTY_AFTER) {
         removed = removed.filter((uid) => superseded.has(uid));
+      }
+    } else {
+      this.#resolve(`empty:${feed}`);
+      if (lost.length >= MANY_EVENTS) {
+        this.#raise(
+          `vanished:${feed}:${new Date(now).toISOString()}`,
+          `${lost.length} events vanished from ${feed}`,
+          `${lost.length} events disappeared at once from the ${feed} feed, so the site has hidden them. If that was a mistake, they'll reappear once the organiser puts them back. Their details are still in the history database.`,
+        );
       }
     }
 
@@ -658,6 +692,7 @@ export class CalendarStore extends DurableObject<Env> {
       TOKEN_INTERVAL,
       feed,
     );
+    this.#resolve(`stale:${feed}`);
   }
 
   #apply(
@@ -1144,7 +1179,7 @@ export class CalendarStore extends DurableObject<Env> {
     return rowsWritten > 0;
   }
 
-  /** Returns undefined if it can't be read. */
+  /** Returns undefined, and tells the maintainers, if it can't be read. */
   #process(
     feed: FeedName,
     uid: string,
@@ -1171,6 +1206,11 @@ export class CalendarStore extends DurableObject<Env> {
       };
     } catch (error) {
       console.error("Couldn't process an event", feed, uid, error);
+      this.#raise(
+        `unreadable:${feed}:${uid}`,
+        `An event in ${feed} couldn't be read`,
+        `The site couldn't understand an event in the ${feed} feed, so it's missing or out of date. Its ID is ${uid}.`,
+      );
     }
   }
 
@@ -1304,6 +1344,31 @@ export class CalendarStore extends DurableObject<Env> {
         this.#setMeta("day", today);
       }
 
+      for (const { name, checked_at, created_at } of this.#sql
+        .exec<FeedRow>("SELECT * FROM feeds")
+        .toArray()) {
+        if (!feedNames.includes(name)) continue;
+        if (now - (checked_at ?? created_at) < DAY) continue;
+        this.#raise(
+          `stale:${name}`,
+          `${name} hasn't updated for a day`,
+          `The site hasn't been able to fetch the ${name} feed for 24 hours, so it's showing an old copy.`,
+        );
+      }
+
+      const [oldest] = this.#sql
+        .exec<{ at: string }>("SELECT at FROM outbox ORDER BY sequence LIMIT 1")
+        .toArray();
+      if (oldest && now - Date.parse(oldest.at) > HOUR) {
+        this.#raise(
+          "history",
+          "Event history isn't being saved",
+          "Changes to events aren't reaching the history database. They're queued, so nothing has been lost, but this needs fixing.",
+        );
+      } else if (!oldest) {
+        this.#resolve("history");
+      }
+
       await this.#work();
     });
   }
@@ -1319,14 +1384,19 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   async #scheduleAlarm(): Promise<void> {
-    const { waiting } = this.#sql
-      .exec<{ waiting: number }>(
-        'SELECT EXISTS (SELECT 1 FROM outbox) AS "waiting"',
+    const waiting = this.#sql
+      .exec<{ history: number; emails: number }>(
+        `SELECT EXISTS (SELECT 1 FROM outbox) AS history,
+          EXISTS (SELECT 1 FROM alerts WHERE sent_at IS NULL) AS emails`,
       )
       .one();
-    // If the history isn't set up, trying again won't help. The next deployment
-    // or timer checks again.
-    if (this.#nextStep() || (waiting && this.env.HISTORY)) {
+    // If history or email isn't set up, trying again won't help. The next
+    // deployment or timer checks again.
+    if (
+      this.#nextStep() ||
+      (waiting.history && this.env.HISTORY) ||
+      (waiting.emails && this.canSendEmail())
+    ) {
       await this.#setAlarm(Date.now());
     } else {
       await this.#setAlarm(null);
@@ -1342,7 +1412,8 @@ export class CalendarStore extends DurableObject<Env> {
       await this.#setAlarm(Date.now() + MINUTE);
       await this.#work();
       if (this.#nextStep()) return;
-      if (await this.#saveHistory()) await this.#scheduleAlarm();
+      const finished = [await this.#saveHistory(), await this.#sendAlerts()];
+      if (finished.every(Boolean)) await this.#scheduleAlarm();
       else await this.#setAlarm(Date.now() + 5 * MINUTE);
     });
   }
@@ -1368,6 +1439,64 @@ export class CalendarStore extends DurableObject<Env> {
       "DELETE FROM outbox WHERE sequence <= ?",
       rows.at(-1)!.sequence,
     );
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Alerts
+
+  /** Emails maintainers, unless they've already been told of this problem. */
+  #raise(problem: string, subject: string, body: string): void {
+    this.#sql.exec(
+      `INSERT OR IGNORE INTO alerts (problem, subject, body, raised_at)
+        VALUES (?, ?, ?, ?)`,
+      problem,
+      subject,
+      body,
+      this.now(),
+    );
+  }
+
+  /** If the problem comes back after this, it sends another email. */
+  #resolve(problem: string): void {
+    this.#sql.exec("DELETE FROM alerts WHERE problem = ?", problem);
+  }
+
+  /** Returns what went wrong, or null if it was sent. */
+  async sendTestEmail(): Promise<string | null> {
+    if (!this.canSendEmail()) return "Email isn't set up";
+    try {
+      await this.sendEmail(
+        "Test alert",
+        "If you got this, then alerts work. You don't need to do anything.",
+      );
+      return null;
+    } catch (error) {
+      return String(error);
+    }
+  }
+
+  /** Returns false if it should try again. */
+  async #sendAlerts(): Promise<boolean> {
+    if (!this.canSendEmail()) return true;
+    const alerts = this.#sql
+      .exec<{ problem: string; subject: string; body: string }>(
+        "SELECT * FROM alerts WHERE sent_at IS NULL LIMIT 10",
+      )
+      .toArray();
+    for (const { problem, subject, body } of alerts) {
+      try {
+        await this.sendEmail(subject, body);
+      } catch (error) {
+        console.error("Couldn't send an alert", error);
+        return false;
+      }
+      this.#sql.exec(
+        "UPDATE alerts SET sent_at = ? WHERE problem = ?",
+        this.now(),
+        problem,
+      );
+    }
     return true;
   }
 

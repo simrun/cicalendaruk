@@ -282,6 +282,23 @@ test("an imported original hides a late copy", async () => {
   await checkRestoring();
 });
 
+test("moving many copies at once doesn't send an alert", async () => {
+  const series = (id: string, year: string) =>
+    Array.from({ length: 25 }, (_, i) =>
+      make(id, id, `${year}10${String(i + 1).padStart(2, "0")}`),
+    );
+  await show(...series("s1", "2026"));
+  await site.advance(DAY);
+  assert.equal(
+    (await show(...series("s1", "2026"), ...series("s2", "2026"))).length,
+    25,
+  );
+  await site.advance(DAY);
+  await show(...series("s1", "2026"), ...series("s2", "2027"));
+  await site.finishWork();
+  assert.deepEqual(await (await site.store()).emails(), []);
+});
+
 test("being stopped partway doesn't keep an event's old version", async () => {
   const series = (time: string) =>
     Array.from({ length: 25 }, (_, i) =>
