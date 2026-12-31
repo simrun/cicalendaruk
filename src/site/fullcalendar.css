@@ -1,0 +1,235 @@
+/* Make today number stand out more instead of the subtle background. */
+:root {
+  --fc-today-bg-color: inherit;
+}
+.fc .fc-daygrid-day-top {
+  justify-content: center;
+}
+.fc .fc-day-today .fc-daygrid-day-number {
+  font-size: calc(14rem / 16);
+}
+.fc .fc-day-today .fc-daygrid-day-number {
+  color: white;
+  background-color: rgb(26, 115, 232);
+  border-radius: 50%;
+  padding: 0;
+  line-height: calc(21rem / 16);
+  height: calc(21rem / 16);
+  aspect-ratio: 1;
+  text-align: center;
+  margin: calc(2rem / 16) 0 calc(1rem / 16);
+}
+
+/* Dim past events */
+.fc .fc-event-past {
+  opacity: 0.4;
+}
+
+/* Make weekend distinct. */
+.fc .fc-daygrid-day:is(.fc-day-sat, .fc-day-sun) {
+  background-color: #f5f6f5;
+}
+
+/* Avoid scrollbar and layout shift when events are clicked. */
+.fc .fc-event-selected::after,
+.fc .fc-event:focus::after {
+  inset: 0px; /* instead of -1px */
+}
+
+.fc .fc-toolbar-title {
+  padding-left: 0.25rem;
+  font-size: 1.5rem;
+}
+
+/* Make buttons less fat */
+.fc .fc-button {
+  padding: 0.25em 0.45em;
+}
+@media (max-width: 599px) {
+  /* Wrap "subscribe to calendar" button onto two lines.
+     And expand other buttons to match. */
+  .fc .fc-button {
+    padding: 6px 4px;
+  }
+  .fc .fc-subscribe-button {
+    white-space: pre-wrap;
+    line-height: 1;
+    padding: calc(6px - 0.25em) 0.45em;
+  }
+  @media (max-width: 360px) {
+    .fc .fc-subscribe-button {
+      padding-left: 0.125em;
+      padding-right: 0.125em;
+    }
+    .fc-direction-ltr .fc-toolbar > * > :not(:first-child) {
+      margin-left: 0.5em;
+    }
+  }
+  @media (min-width: 340px) {
+    .fc :is(.fc-prev-button, .fc-next-button) {
+      padding-left: 0.45em;
+      padding-right: 0.45em;
+    }
+  }
+}
+@media (min-width: 400px) {
+  .fc .fc-header-toolbar {
+    padding-right: 0.25rem;
+  }
+}
+
+/* Reducing spacing to make more room for events. */
+.fc .fc-toolbar.fc-header-toolbar {
+  margin-bottom: 4px;
+}
+.fc .fc-daygrid-day-number {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.fc-dayGridMonth-view .fc-daygrid-event {
+  --event-line-height: 1.05;
+  line-height: var(--event-line-height);
+}
+
+/* If there is only one event on a day it can wrap onto 2 lines. */
+.fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+  --event-lines: 2;
+  white-space: normal;
+  max-height: calc(var(--event-lines) * var(--event-line-height) * 1em + 4px);
+  overflow-y: hidden;
+}
+/*
+On taller screens, we can fit more events. Calculations based on
+empirically observed event heights (approximate):
+- 1-line: 20px
+- 2-line: 31px
+- 3-line: 45px
+- 4-line: 59px
+- 5-line: 74px
+- 6-line: 88px
+- 7-line: 102px
+- 8-line: 117px
+- 9-line: 131px
+- 10-line: 145px
+- 11-line: 159px
+- 12-line: 174px
+
+And the following rough formula for min innerHeight:
+(event height * events per day + 24px day number) * 6 weeks per month view + 109px header
+*/
+@media (min-height: 625px) {
+  /* Enough for 2x 2-line events per day,
+     or 1x 4-line event per day. */
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-1-overlapping-events {
+    --event-lines: 2;
+    white-space: normal;
+    max-height: calc(var(--event-lines) * var(--event-line-height) * 1em + 4px);
+    overflow-y: hidden;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+    --event-lines: 3 /* leave more room for other rows */;
+  }
+}
+@media (min-height: 660px) {
+  /* Enough for 1x 4-line event per day (really now). */
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+    --event-lines: 4;
+  }
+}
+@media (min-height: 811px) {
+  /* Enough for 3x 2-line events per day,
+     or 2x 3-line events per day,
+     or 1x 6-line event per day. */
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-2-overlapping-events {
+    --event-lines: 2;
+    white-space: normal;
+    max-height: calc(var(--event-lines) * var(--event-line-height) * 1em + 4px);
+    overflow-y: hidden;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-1-overlapping-events {
+    --event-lines: 3;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+    --event-lines: 5 /* leave more room for other rows */;
+  }
+}
+@media (min-height: 997px) {
+  /* Enough for 4x 2-line events per day,
+     or 2x 4-line events per day,
+     or 1x 8-line event per day. */
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-3-overlapping-events {
+    --event-lines: 2;
+    white-space: normal;
+    max-height: calc(var(--event-lines) * var(--event-line-height) * 1em + 4px);
+    overflow-y: hidden;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-1-overlapping-events {
+    --event-lines: 4;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+    --event-lines: 7 /* leave more room for other rows */;
+  }
+}
+@media (min-height: 1063px) {
+  /* Enough for 3x 3-line events per day,
+     or 1x 9-line event per day. */
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-2-overlapping-events {
+    --event-lines: 3;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+    --event-lines: 8 /* leave more room for other rows */;
+  }
+}
+@media (min-height: 1183px) {
+  /* Enough for 5x 2-line events per day,
+     or 2x 5-line events per day,
+     or 1x 10-line event per day. */
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-4-overlapping-events {
+    --event-lines: 2;
+    white-space: normal;
+    max-height: calc(var(--event-lines) * var(--event-line-height) * 1em + 4px);
+    overflow-y: hidden;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-1-overlapping-events {
+    --event-lines: 5;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+    --event-lines: 9 /* leave more room for other rows */;
+  }
+}
+@media (min-height: 1369px) {
+  /* Enough for 6x 2-line events per day,
+     or 4x 3-line events per day,
+     or 3x 4-line events per day,
+     or 2x 6-line events per day,
+     or 1x 12-line event per day. */
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-5-overlapping-events {
+    --event-lines: 2;
+    white-space: normal;
+    max-height: calc(var(--event-lines) * var(--event-line-height) * 1em + 4px);
+    overflow-y: hidden;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-3-overlapping-events {
+    --event-lines: 3;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-2-overlapping-events {
+    --event-lines: 4;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-1-overlapping-events {
+    --event-lines: 6;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event.up-to-0-overlapping-events {
+    --event-lines: 11 /* leave more room for other rows */;
+  }
+}
+/* On mobile/phablet screens, events are so narrow (< 90px wide) that
+   wrapping in the middle of words improves event legibility. */
+@media (max-width: 630px) and (max-height: 810px) {
+  .fc-dayGridMonth-view
+    .fc-daygrid-event:is(
+      .up-to-1-overlapping-events,
+      .up-to-0-overlapping-events
+    ) {
+    word-break: break-all;
+  }
+}

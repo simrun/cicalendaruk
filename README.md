@@ -12,6 +12,7 @@ UK Contact Improvisation Calendar
 You need Node 22.19 or later, which `nvm install` provides. We use VSCode, which will suggest extensions and format files as you save.
 
 1. Run `npm install`
+1. For the browser tests, run `npx playwright install chromium`
 1. Add calendar addresses as `KEY=value` pairs in `.dev.vars`. Their names are in `src/config.ts`. Keep the values secret, as anyone with one can read the calendar behind it
 1. Run `npm run dev`, and open `http://localhost:8787`
 

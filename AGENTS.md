@@ -20,7 +20,8 @@ See `README.md` for project setup, and `docs/spec.md` for how the site works and
 - `src/worker/index.ts` is a Worker that handles requests and fetches feeds.
 - `src/worker/store.ts` is the only Durable Object. It decides what to refresh, and stores and processes events. It never fetches feeds itself, because Google might block its location.
 - `src/worker/bookwhen.ts` has the rules for events that organisers copy or move.
-- Adding a feed needs its `ICS_URL_*` secret added in Cloudflare too. If it's missing, the log says "Missing secret".
+- `src/site/` has the pages, which `scripts/build.ts` turns into static files in `dist/`.
+- Adding a feed needs its `ICS_URL_*` secret added in Cloudflare too. If it's missing, the log says "Missing secret", and the page says that it couldn't load those events.
 
 Things that are easy to break:
 
@@ -31,13 +32,15 @@ Things that are easy to break:
 - **The Durable Object can lose its memory whenever it's idle for 10 seconds.** Tests don't do that unless they call `restart()`.
 - **Never return some of a subscription's feeds without the others.** Apps would delete the missing events.
 - **Cloudflare's clock doesn't move while code is running,** so code can't time itself.
+- **`dist/` isn't rebuilt automatically.** Tests and `wrangler dev` use whatever is there, but `npm test` and `npm run dev` build it first.
 
 ## Checking a change
 
 ```sh
 npm run check   # formatting and types
-npm test        # everything
+npm test        # everything, in a minute or two
 node --test test/processing.test.ts       # one file
+npx playwright test --project=mobile      # only browser tests; build first
 ```
 
 Tests run the real Worker locally with fake feeds and a fake clock. They must never contact the real feeds, and make up all their events, because this repo is public.

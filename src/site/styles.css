@@ -1,0 +1,191 @@
+@import "./fullcalendar.css";
+
+/* Start from consistent defaults across browsers. */
+*,
+::before,
+::after {
+  box-sizing: border-box;
+  border: 0 solid;
+}
+html {
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  font-family:
+    ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+    "Segoe UI Symbol", "Noto Color Emoji";
+}
+body {
+  margin: 0;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  padding: 0;
+}
+a {
+  color: inherit;
+  text-decoration: inherit;
+}
+
+/* Text */
+.nav,
+.text {
+  color: #374151;
+  max-width: 65ch;
+}
+:is(.nav, .text) a {
+  color: #111827;
+  font-weight: 500;
+  text-decoration: underline;
+}
+.nav {
+  font-size: 1.5rem;
+  line-height: 2rem;
+}
+.column {
+  margin: auto;
+  max-width: 65ch;
+  padding: 0 0.25rem;
+}
+.text {
+  margin-top: 0.25rem;
+  line-height: 1.75;
+}
+.text p,
+.text ol {
+  margin: 1.25em 0;
+}
+.text > :first-child {
+  margin-top: 0;
+}
+.text > :last-child {
+  margin-bottom: 0;
+}
+.text strong {
+  color: #111827;
+  font-weight: 600;
+}
+.text ul,
+.text ol {
+  padding-inline-start: 1.625em;
+}
+.text li {
+  margin: 0.5em 0;
+  padding-inline-start: 0.375em;
+}
+.text ol > li::marker {
+  color: #6b7280;
+}
+.text .no-margin-bottom {
+  margin-bottom: 0;
+}
+.italic {
+  font-style: italic;
+}
+.indented {
+  margin-left: 1.75rem;
+}
+.break-anywhere {
+  word-break: break-all;
+}
+.lettered {
+  list-style: lettered;
+}
+@counter-style lettered {
+  system: extends lower-alpha;
+  suffix: ") ";
+}
+
+/* Homepage */
+.text p.intro {
+  margin-top: 0.25rem;
+}
+.text .regions {
+  margin: 0;
+}
+.regions > li {
+  list-style-type: var(--icon);
+}
+.credits {
+  margin-top: 2.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.text .credits p {
+  margin: 0.25rem;
+}
+
+/* Region pages */
+.region {
+  display: flex;
+  flex-direction: column;
+  height: 100svh;
+}
+.region .nav {
+  padding: 0 0.25rem;
+  max-width: none;
+}
+.region h2 {
+  font-weight: inherit;
+}
+#calendar {
+  flex: 1;
+  min-height: 0;
+}
+.message {
+  margin: 0 0.25rem 0.25rem;
+  border: 1px solid #dc2626;
+  border-left-width: 4px;
+  border-radius: 0.25rem;
+  background: #fef2f2;
+  padding: 0.5rem 0.75rem;
+}
+
+/* Subscribe pages */
+@media (max-width: 519px) {
+  /* There isn't room for it on mobile. */
+  .nav .wide-only {
+    display: none;
+  }
+}
+details {
+  border: 1px solid #9ca3af;
+  border-radius: 0.25rem;
+  padding: 0.75rem;
+}
+summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.callout {
+  margin: 1.6em 0;
+  border: 1px solid;
+  border-left-width: 4px;
+  border-radius: 0.25rem;
+  padding: 0.75rem;
+  color: #111827;
+  font-style: italic;
+}
+.callout.note {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+.callout.tip {
+  border-color: #22c55e;
+  background: #f0fdf4;
+}
+.callout .icon {
+  font-style: normal;
+}
+.app-icon {
+  display: inline;
+  vertical-align: middle;
+}
+summary .app-icon {
+  position: relative;
+  bottom: calc(2rem / 16);
+  margin-left: 0.125rem;
+}

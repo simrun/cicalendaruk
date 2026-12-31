@@ -4,5 +4,5 @@
     "types": ["@cloudflare/workers-types", "node"],
     "lib": ["es2024"]
   },
-  "include": ["*.ts", "worker"]
+  "include": ["*.ts", "worker", "browser", "../playwright.config.ts"]
 }

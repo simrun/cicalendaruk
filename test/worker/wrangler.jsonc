@@ -4,6 +4,11 @@
   "name": "cicalendaruk-test",
   "main": "index.ts",
   "compatibility_date": "2026-12-15",
+  "assets": {
+    "directory": "../../dist",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/subscribe.ics", "/feeds/*", "/events/*", "/admin/*"],
+  },
   "durable_objects": {
     "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
   },

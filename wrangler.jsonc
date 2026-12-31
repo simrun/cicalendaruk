@@ -6,6 +6,12 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
+  "assets": {
+    "directory": "dist",
+    "not_found_handling": "404-page",
+    // Everything else is a static file, which is free and always available.
+    "run_worker_first": ["/subscribe.ics", "/feeds/*", "/events/*", "/admin/*"],
+  },
   "durable_objects": {
     "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
   },

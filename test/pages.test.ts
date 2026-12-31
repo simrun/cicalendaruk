@@ -32,11 +32,16 @@ test("each region shows the events from its feeds", async () => {
     ],
   };
   for (const region of regionNames) {
+    const page = await site.fetch(`/${region}`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), new RegExp(`data-region="${region}"`));
+    assert.equal((await site.fetch(`/${region}/subscribe`)).status, 200);
     assert.deepEqual(
       await site.shown(region),
       expected[region].map((name) => `2026-12-19T19:00:00 Event from ${name}`),
     );
   }
+  assert.equal((await site.fetch("/")).status, 200);
 });
 
 test("unknown addresses aren't found", async () => {

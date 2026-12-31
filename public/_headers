@@ -1,0 +1,9 @@
+/*
+  X-Content-Type-Options: nosniff
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Keep staging out of search results.
+https://:worker.:subdomain.workers.dev/*
+  X-Robots-Tag: noindex

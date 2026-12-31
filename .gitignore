@@ -1,6 +1,8 @@
 node_modules/
+dist/
 .wrangler/
 .dev.vars*
 .env*
+test-results/
 *.tsbuildinfo
 .DS_Store
