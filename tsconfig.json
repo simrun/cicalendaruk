@@ -13,5 +13,5 @@
     "verbatimModuleSyntax": true,
     "noUnusedLocals": true
   },
-  "include": ["src/worker"]
+  "include": ["src/api.ts", "src/config.ts", "src/time.ts", "src/worker"]
 }
