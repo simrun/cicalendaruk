@@ -17,7 +17,8 @@ export interface ImportedEvent {
 
 type Property = [string, Record<string, string>, string, ...unknown[]];
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 interface Found {
   feed: FeedName;
@@ -27,12 +28,20 @@ interface Found {
   event: Property[];
 }
 
+/** Other leftovers that isLeftover can't recognise. */
+const otherLeftovers = [
+  "2025-08-09T06:00:00Z Monday Contact Improv Jam",
+  "2025-10-28T08:00:00Z Monday CI Jam : Dress up jam",
+];
+
 /**
  * Finds past events that only the merged London calendar still has.
  *
  * The Apps Script that makes it gave each event a new ID, and added the
  * Bookwhen page to the end of the description. That page's address contains
  * the original ID, so we can restore it and tell which feed it came from.
+ *
+ * It leaves out leftovers, but lists them in case they were imported before.
  *
  * @param merged The merged calendar.
  * @param current What each feed has now.
@@ -43,6 +52,7 @@ export function planImport(
   now: number,
 ): {
   events: ImportedEvent[];
+  leftovers: ImportedEvent[];
   unmatched: string[];
 } {
   // Learn how each Bookwhen account's pages and IDs are written.
@@ -92,6 +102,7 @@ export function planImport(
   // the ID, so put it first.
   found.sort((a, b) => Number(isOnLinkedDate(b)) - Number(isOnLinkedDate(a)));
   const events = new Map<string, ImportedEvent>();
+  const leftovers = new Set<string>();
   for (const item of found) {
     const { feed, prefix, page, event } = item;
     let uid = prefix + item.id;
@@ -109,13 +120,43 @@ export function planImport(
     );
     properties.unshift(["uid", {}, "text", uid]);
     properties.push(["url", {}, "uri", page]);
+    if (isLeftover(item, found)) leftovers.add(uid);
     events.set(uid, {
       feed,
       uid,
       ics: new ICAL.Component(["vevent", properties, []]).toString() + "\r\n",
     });
   }
-  return { events: [...events.values()], unmatched };
+  const all = [...events.values()];
+  return {
+    events: all.filter(({ uid }) => !leftovers.has(uid)),
+    leftovers: all.filter(({ uid }) => leftovers.has(uid)),
+    unmatched,
+  };
+}
+
+/**
+ * When an organiser duplicates an event, the copy keeps the original's date
+ * until they change it. The Apps Script saved these copies and never removed
+ * them. So an event is a leftover if the script first saw it after it started,
+ * but saw another like it beforehand.
+ */
+function isLeftover({ feed, event }: Found, found: Found[]): boolean {
+  if (otherLeftovers.includes(describe(event))) return true;
+  return (
+    wasSavedLate(event) &&
+    found.some(
+      (other) =>
+        other.feed === feed &&
+        !wasSavedLate(other.event) &&
+        Math.abs(startOf(other.event) - startOf(event)) <= 3 * HOUR,
+    )
+  );
+}
+
+/** Whether the Apps Script first saw it after it started. */
+function wasSavedLate(event: Property[]): boolean {
+  return Date.parse(textOf(event, "created")) > startOf(event);
 }
 
 /** Bookwhen IDs end with when the event starts, such as 20260409100000. */

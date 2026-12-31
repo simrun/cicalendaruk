@@ -12,13 +12,20 @@ import {
 const NOW = Date.parse("2026-12-16T12:00:00Z");
 
 /** As the Apps Script writes it. */
-function copied(id: string, title: string, day: string, page = ""): FakeEvent {
+function copied(
+  id: string,
+  title: string,
+  day: string,
+  page = "",
+  savedOn = "20240101",
+): FakeEvent {
   return event(
     `${id}@google.com`,
     title,
     `${day}T190000Z`,
     `${day}T210000Z`,
     `DESCRIPTION:See https://chat.example/x\\n\\n\\n${page}`,
+    `CREATED:${savedOn}T120000Z`,
   );
 }
 
@@ -77,6 +84,13 @@ test("unfinished copies and duplicate dates aren't imported", () => {
     copied("5", "Course", "20250101", page("s4", "20250101")),
     copied("6", "Course", "20250103", page("s4", "20250101")),
     copied("7", "Course", "20250103", page("s4", "20250103")),
+    event(
+      "8@google.com",
+      "Monday Contact Improv Jam",
+      "20250809T060000Z",
+      "20250809T070000Z",
+      `DESCRIPTION:${page("s5", "20250809")}`,
+    ),
   ]);
   const plan = planImport(feeds.text("london-manual"), current, NOW);
   assert.deepEqual(plan.unmatched, []);
@@ -88,4 +102,42 @@ test("unfinished copies and duplicate dates aren't imported", () => {
       (day) => `bwnp-marie-ev-s4-${day}190000 ${day}`,
     ),
   );
+});
+
+test("copies that were saved after they started are leftovers", () => {
+  const feeds = new FakeFeeds();
+  feeds.events.set("mariechabert", [
+    bookwhenEvent("marie", "s1", "Class", "20261209"),
+  ]);
+  feeds.events.set("ricknodine", [
+    bookwhenEvent("rick", "s1", "Class", "20261209"),
+  ]);
+  const current = {
+    mariechabert: feeds.text("mariechabert"),
+    ricknodine: feeds.text("ricknodine"),
+  };
+  const page = (id: string, day: string, account = "marie") =>
+    `https://bookwhen.com/${account}/e/ev-${id}-${day}190000`;
+  feeds.events.set("london-manual", [
+    copied("1", "Jam", "20250303", page("s2", "20250303"), "20250201"),
+    copied("2", "Silent jam", "20250303", page("s3", "20250303"), "20250423"),
+    copied("3", "Dress-up jam", "20250303", page("s4", "20250303"), "20250521"),
+    // These are genuine: another teacher's, two saved beforehand, and two saved
+    // late with nothing they could be a copy of.
+    copied(
+      "4",
+      "Class",
+      "20250303",
+      page("s5", "20250303", "rick"),
+      "20250423",
+    ),
+    copied("5", "Class", "20250303", page("s6", "20250303"), "20250302"),
+    copied("6", "Late", "20250304", page("s7", "20250304"), "20250423"),
+    copied("7", "Late too", "20250304", page("s8", "20250304"), "20250423"),
+  ]);
+  const plan = planImport(feeds.text("london-manual"), current, NOW);
+  const ids = (events: { uid: string }[]) =>
+    events.map(({ uid }) => /ev-(s\d)/.exec(uid)![1]).sort();
+  assert.deepEqual(ids(plan.leftovers), ["s3", "s4"]);
+  assert.deepEqual(ids(plan.events), ["s2", "s5", "s6", "s7", "s8"]);
 });

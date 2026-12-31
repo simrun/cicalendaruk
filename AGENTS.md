@@ -19,6 +19,7 @@ See `README.md` for project setup, and `docs/spec.md` for how the site works and
 - `src/config.ts` lists every feed, region and subscription.
 - `src/worker/index.ts` is a Worker that handles requests and fetches feeds.
 - `src/worker/store.ts` is the only Durable Object. It decides what to refresh, and stores and processes events. It never fetches feeds itself, because Google might block its location.
+- `src/worker/bookwhen.ts` has the rules for events that organisers copy or move.
 - Adding a feed needs its `ICS_URL_*` secret added in Cloudflare too. If it's missing, the log says "Missing secret".
 
 Things that are easy to break:

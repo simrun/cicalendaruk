@@ -252,12 +252,17 @@ async function admin(
   if (request.method !== "POST" || !expected || !sameText(actual, expected)) {
     return notFound();
   }
-  const paths = ["/admin/import", "/admin/restore"];
+  const paths = ["/admin/import", "/admin/remove-imported", "/admin/restore"];
   if (!paths.includes(pathname)) return notFound();
   const rows: unknown = await request.json();
   if (Array.isArray(rows)) {
     if (pathname === "/admin/import" && rows.every(isPastEvent)) {
       return Response.json({ added: await getStore(env).importPast(rows) });
+    }
+    if (pathname === "/admin/remove-imported" && rows.every(isEvent)) {
+      return Response.json({
+        removed: await getStore(env).removeImported(rows),
+      });
     }
     if (pathname === "/admin/restore" && rows.every(isHistoryRow)) {
       return Response.json({ restored: await getStore(env).restore(rows) });

@@ -240,6 +240,56 @@ test("a wiped site can be restored from its history", async () => {
   }
 });
 
+test("events imported by mistake can be removed, but not others", async () => {
+  const feed = "brighton-movingstillness";
+  const expires = bookwhenEvent("x", "s1", "Expires", "20261201");
+  const stays = bookwhenEvent("x", "s2", "Stays", "20270301");
+  const past = (uid: string) => ({
+    feed,
+    uid,
+    ics: `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART:20240601T180000Z\r\nSUMMARY:${uid}\r\nEND:VEVENT\r\n`,
+  });
+  site.feeds.events.set(feed, [expires, stays]);
+  await site.events("brighton", "LHR");
+  await site.advance(35 * DAY);
+  site.feeds.events.set(feed, [stays]);
+  await site.events("brighton", "LHR");
+  await post("/admin/import", [past("Mistake"), past("Fine")]);
+  await site.finishWork();
+  assert.equal((await site.shown("brighton")).length, 4);
+
+  const uids = ["Mistake", expires.uid, stays.uid, "unknown"];
+  // It has to work whether or not the changes have reached D1.
+  for (const removed of [1, 0]) {
+    const response = await post(
+      "/admin/remove-imported",
+      uids.map((uid) => ({ feed, uid })),
+    );
+    assert.deepEqual(await response.json(), { removed });
+    await site.finishWork();
+  }
+  const expected = [
+    "2024-06-01T19:00:00 Fine",
+    "2026-12-01T19:00:00 Expires",
+    "2027-03-01T19:00:00 Stays",
+  ];
+  assert.deepEqual(await site.shown("brighton"), expected);
+  const history = await site.history();
+  assert.deepEqual(
+    history.filter(({ uid }) => uid === "Mistake").map((row) => row.change),
+    ["imported", "removed"],
+  );
+
+  // A new site that starts from this history doesn't have it either.
+  const { now } = site;
+  await site.reset();
+  await site.setClock(now);
+  site.feeds.events.set(feed, [stays]);
+  for (const batch of batchHistory(history))
+    await post("/admin/restore", batch);
+  assert.deepEqual(await site.shown("brighton", "LHR"), expected);
+});
+
 test("a restored event is hidden if its feed no longer has it", async () => {
   site.feeds.events.set("bristol-manual", [jam, intensive]);
   await site.events("bristol", "LHR");

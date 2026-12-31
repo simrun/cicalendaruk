@@ -30,6 +30,10 @@ export const upgrades: string[] = [
     ics TEXT NOT NULL,
     changed_at INTEGER NOT NULL,
     state TEXT NOT NULL,
+    -- 1 if it was added to its feed after it started. See bookwhen.ts.
+    late INTEGER NOT NULL DEFAULT 0,
+    -- 1 if we know that it was added to its feed before it started.
+    early INTEGER NOT NULL DEFAULT 0,
     -- The rest is worked out from the above, or null if it can't be read.
     json TEXT,
     subscription_ics TEXT,
