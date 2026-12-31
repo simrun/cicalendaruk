@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Staging. There's no production yet. This must never have a route on
+  // cicalendar.uk, which the old site is using.
+  "name": "cicalendaruk-staging",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+}
