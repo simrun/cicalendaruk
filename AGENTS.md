@@ -17,15 +17,40 @@ See `README.md` for project setup, and `docs/spec.md` for how the site works and
 ## Architecture
 
 - `src/config.ts` lists every feed, region and subscription.
+- `src/worker/index.ts` is a Worker that handles requests and fetches feeds.
+- `src/worker/store.ts` is the only Durable Object. It decides what to refresh, and stores and processes events. It never fetches feeds itself, because Google might block its location.
+- Adding a feed needs its `ICS_URL_*` secret added in Cloudflare too. If it's missing, the log says "Missing secret".
+
+Things that are easy to break:
+
+- **Keep heavy work out of the Worker.** The free plan gives it 10 ms of CPU time per request, and just reading several feeds as text used more than that. The Durable Object gets far more in practice.
+- **Durable Object work must be split into small steps,** with `#stepSaved()` between them. The free plan might limit each run to 10 ms of CPU time.
+- **Write as few Durable Object rows as possible.** Everything in the Cloudflare account shares a daily limit, and the site stops working if we exceed it. The [spec](docs/spec.md#free-plan-limits) says what writes them. Every deployment processes all events again, so that must only write what's different.
+- **To change a database, never edit the SQL that created it,** once production has run it, because existing databases won't run it again. Add a step to `src/worker/upgrades.ts`.
+- **The Durable Object can lose its memory whenever it's idle for 10 seconds.** Tests don't do that unless they call `restart()`.
+- **Never return some of a subscription's feeds without the others.** Apps would delete the missing events.
+- **Cloudflare's clock doesn't move while code is running,** so code can't time itself.
 
 ## Checking a change
 
 ```sh
 npm run check   # formatting and types
 npm test        # everything
-node --test test/events.test.ts       # one file
+node --test test/processing.test.ts       # one file
 ```
 
-Tests must never contact the real feeds, and make up all their events, because this repo is public.
+Tests run the real Worker locally with fake feeds and a fake clock. They must never contact the real feeds, and make up all their events, because this repo is public.
 
 Add a test for anything that matters, and check that it fails when the code is wrong.
+
+To try the site locally, put some `.ics` files in a folder, serve it, and set the addresses in `.dev.vars`:
+
+```sh
+python3 -m http.server 9999 --bind 127.0.0.1 --directory /tmp/fixtures &
+echo ICS_URL_BRISTOL_MANUAL=http://127.0.0.1:9999/sample.ics >> .dev.vars
+npm run dev
+curl 'http://localhost:8787/events/bristol.json?refresh='
+curl 'http://localhost:8787/cdn-cgi/handler/scheduled'   # run the timer
+```
+
+If `ICS_URL_*` variables are already set in your shell, `.dev.vars` still wins.

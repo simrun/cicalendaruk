@@ -1,0 +1,12 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // The real Worker, plus controls for tests. See index.ts.
+  "name": "cicalendaruk-test",
+  "main": "index.ts",
+  "compatibility_date": "2026-12-15",
+  "durable_objects": {
+    "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CalendarStore"] }],
+  "version_metadata": { "binding": "VERSION" },
+}

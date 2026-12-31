@@ -4,7 +4,7 @@
 export interface Feed {
   /** The secret holding its address. Never log or display the value. */
   secret: string;
-  /** Decides what a disappearing event means. */
+  /** Decides what a disappearing event means. See store.ts. */
   source: "google" | "bookwhen";
   /** Completes the sentence "We couldn't load events from …". */
   label: string;

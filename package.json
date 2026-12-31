@@ -6,7 +6,7 @@
     "node": ">=22.19"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --test-scheduled",
     "types": "tsc -p . && tsc -p test",
     "check": "prettier --check . && npm run types",
     "test": "node --test test/*.test.ts"
