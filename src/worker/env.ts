@@ -4,7 +4,8 @@ import type { CalendarStore } from "./store.ts";
 export type Env = {
   STORE: DurableObjectNamespace<CalendarStore>;
   VERSION: WorkerVersionMetadata;
-  SITE: "production" | "staging";
+  /** Previews are of branches. They don't keep a history or send alerts. */
+  SITE: "production" | "staging" | "preview";
   /** Optional, so that the site works while it's being set up. */
   HISTORY?: D1Database;
   /** For alerts. They wait, unsent, until all three exist. */

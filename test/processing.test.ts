@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { batchHistory } from "../scripts/batch-history.ts";
@@ -282,6 +283,16 @@ test("large feeds are stored in several rows", async () => {
       WHERE format = 'ics' AND region = 'bristol' AND state = 'live'`,
   );
   assert.ok(chunks > 1);
+});
+
+test("existing steps for upgrading the database haven't changed", () => {
+  const hashes = upgrades.map((sql) =>
+    createHash("sha256").update(sql).digest("hex").slice(0, 16),
+  );
+  // Tests start with an empty database, so wouldn't notice that a deployed one
+  // is missing a change. If this fails, undo your edit and add a new step. Only
+  // add to this list, never change what's in it, once production has run it.
+  assert.deepEqual(hashes, ["7028ce964364f1e1"]);
 });
 
 test("restarting doesn't repeat upgrades or lose anything", async () => {

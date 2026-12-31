@@ -319,6 +319,26 @@ test("the timer refreshes every feed every 30 minutes", async () => {
   }
 });
 
+test("staging's slower timer still gets to every feed, without alerts", async () => {
+  fillFeeds(site);
+  let oldest = 0;
+  // For more than a day, as that's when old feeds cause an alert.
+  for (let run = 0; run < 60; run++) {
+    await site.tick();
+    await site.advance(30 * MINUTE);
+    if (run < 4) continue;
+    const feeds = await site.query<{ checked_at: number }>(
+      "SELECT checked_at FROM feeds",
+    );
+    for (const { checked_at } of feeds) {
+      oldest = Math.max(oldest, site.now - checked_at);
+    }
+  }
+  assert.ok(oldest <= 2 * HOUR, `${oldest / MINUTE} minutes`);
+  await site.finishWork();
+  assert.deepEqual(await (await site.store()).emails(), []);
+});
+
 test("a visit just before the timer runs doesn't leave feeds old", async () => {
   fillFeeds(site);
   await refreshAll(site);

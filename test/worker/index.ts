@@ -18,7 +18,8 @@ type Setting =
   | "history down"
   | "email down"
   | "no history"
-  | "no email";
+  | "no email"
+  | "preview";
 
 export class CalendarStore extends RealStore {
   /** Since it last started, counted like Cloudflare's limits. */
@@ -67,7 +68,7 @@ export class CalendarStore extends RealStore {
     super(ctx, {
       ...env,
       HISTORY: isSet("no history") ? undefined : history,
-      SITE: "staging",
+      SITE: isSet("preview") ? "preview" : "staging",
     });
     this.#rowsWritten = () => rows;
     this.#rowsRead = () => cursors.reduce((sum, c) => sum + c.rowsRead, 0);

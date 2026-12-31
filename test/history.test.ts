@@ -149,6 +149,19 @@ test("a feed can be empty when past events are imported", async () => {
   assert.equal((await site.subscribe("brighton=all")).status, 200);
 });
 
+test("previews don't keep changes for a history they don't have", async () => {
+  await (await site.store()).set("preview", 1);
+  await (await site.store()).set("no history", 1);
+  await site.restart();
+  site.feeds.events.set("bristol-manual", [jam]);
+  assert.equal((await site.shown("bristol", "LHR")).length, 1);
+  const [{ waiting }] = await site.query<{ waiting: number }>(
+    "SELECT count(*) AS waiting FROM outbox",
+  );
+  assert.equal(waiting, 0);
+  assert.equal(await (await site.store()).hasAlarm(), false);
+});
+
 test("changes wait if the history is missing by mistake", async () => {
   await (await site.store()).set("no history", 1);
   await site.restart();

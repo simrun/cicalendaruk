@@ -784,6 +784,7 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   #addToOutbox({ id, at, feed, uid, change, ics }: HistoryRow): void {
+    if (this.env.SITE === "preview") return;
     this.#sql.exec(
       `INSERT INTO outbox (id, at, feed, uid, change, ics)
         VALUES (?, ?, ?, ?, ?, ?)`,
