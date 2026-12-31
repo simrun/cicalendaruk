@@ -1,0 +1,51 @@
+# Adds any new history to this repository every week.
+name: Back up
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: back-up
+env:
+  # Which site to back up, and which branch has the script. At launch, change
+  # these to "production" and "main". Keep the staging folder.
+  SITE: staging
+  BRANCH: staging
+jobs:
+  back-up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: backup
+          # The script doesn't need to push, so don't let it.
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: simrun/cicalendaruk
+          ref: ${{ env.BRANCH }}
+          path: site
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: site/.nvmrc
+      - run: node site/scripts/back-up-history.ts "backup/$SITE"
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Commit new rows
+        working-directory: backup
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git add --all -- "$SITE"
+          if git diff --cached --quiet; then
+            echo "Nothing new"
+            exit
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --message "Back up $SITE"
+          git push "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD

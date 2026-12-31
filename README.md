@@ -39,7 +39,7 @@ The site runs on Cloudflare Workers, as two separate copies. Until the launch, t
 
 This section lists everything outside this repo that the site needs, in the order to create it. Use it to look up a setting, or to rebuild the site if an account or database is lost. **If you change anything in Cloudflare or GitHub's settings, update this at the same time.**
 
-You need to be an administrator of the Cloudflare account and the GitHub repo. The free plans are enough. Run the commands in a copy of this repo, after following [Development](#development) and signing in with `npx wrangler login`. Check that `npx wrangler whoami` shows the right account.
+You need to be an administrator of the Cloudflare account, the GitHub repo and the private backup repo. The free plans are enough. Run the commands in a copy of this repo, after following [Development](#development) and signing in with `npx wrangler login`. Check that `npx wrangler whoami` shows the right account.
 
 Follow every step for **staging** first, then for **production**, where a step has both. Anything marked **(unverified)** comes from Cloudflare's documents or Wrangler's help, but we did it through Cloudflare's API, so haven't tried it this way. The commands for checking have been tried, except where they need the finished site.
 
@@ -166,9 +166,9 @@ Google Analytics only counts visits to these addresses. Its ID is in `src/site/a
 
 ### 8. Past events
 
-**Do this even if the site looks fine.** The feeds only have recent events, as Bookwhen drops them after about 3 months. Everything older is only in the history.
+**Do this even if the site looks fine.** The feeds only have recent events, as Bookwhen drops them after about 3 months. Everything older is only in the history and its backup.
 
-You need the ID of a history database that still exists. Also set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` that can read D1.
+You need a copy of the private backup repo beside this one, or the ID of a history database that still exists. If you use a database, also set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` that can read D1.
 
 1. Make a password with `openssl rand -hex 32`, and run `export ADMIN_TOKEN=` followed by it.
 2. Give it to the Worker, by pasting it when this asks. For staging, leave out `--env production`:
@@ -177,11 +177,11 @@ You need the ID of a history database that still exists. Also set `CLOUDFLARE_AC
    npx wrangler secret put ADMIN_TOKEN --env production
    ```
 
-3. See what would be restored, then do it. Use the site's own address. If production doesn't have its domain yet, use its workers.dev address:
+3. See what would be restored, then do it. Use the site's own address, and `staging` or `production` to match. If production doesn't have its domain yet, use its workers.dev address:
 
    ```sh
-   node scripts/restore-history.ts https://cicalendar.uk <database ID>
-   node scripts/restore-history.ts https://cicalendar.uk <database ID> --restore
+   node scripts/restore-history.ts https://cicalendar.uk ../cicalendaruk-backup/production
+   node scripts/restore-history.ts https://cicalendar.uk ../cicalendaruk-backup/production --restore
    ```
 
 4. Send a test alert, and check that it arrives:
@@ -197,3 +197,9 @@ You need the ID of a history database that still exists. Also set `CLOUDFLARE_AC
    ```
 
 **To check:** London's page goes back to May 2024, and running the test alert script again fails after about 30 seconds, saying that the site doesn't accept `ADMIN_TOKEN`. It's safe to restore more than once.
+
+### 9. Backups
+
+A private repo, `cicalendaruk-backup`, copies the history every week. It needs an API token as a secret, and the account's ID as a variable. [Its instructions](backup-repo/README.md#setting-it-up) say how to set it up, and this repo has a copy of its files.
+
+If you created a new database in step 2, the next backup fails, because the folder belongs to the old one. Rename the old folder, such as to `production-until-2027`, and run the workflow again. **Keep the old folder** until you've checked that the new one has everything.

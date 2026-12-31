@@ -1,4 +1,13 @@
-import type { HistoryRow } from "../src/worker/history.ts";
+// Reads a history from its D1 database, or from a backup of one.
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+
+import { changes, type HistoryRow } from "../src/worker/history.ts";
+
+export interface Database {
+  uuid: string;
+  name: string;
+}
 
 /** Needs a token that can read D1. */
 async function callCloudflare<T>(
@@ -24,6 +33,16 @@ async function callCloudflare<T>(
     throw new Error(`Cloudflare returned an error: status ${response.status}`);
   }
   return body.result;
+}
+
+export async function findDatabase(name: string): Promise<Database> {
+  const found = await callCloudflare<Database[]>(
+    `?name=${encodeURIComponent(name)}`,
+  );
+  // Cloudflare also returns similar names.
+  const database = found.find((candidate) => candidate.name === name);
+  if (!database) throw new Error(`There's no database called ${name}`);
+  return database;
 }
 
 async function query<T>(
@@ -60,6 +79,26 @@ export async function readDatabase(database: string): Promise<HistoryRow[]> {
   }
   if (rows.length < total) {
     throw new Error(`Only got ${rows.length} of the history's ${total} rows`);
+  }
+  return rows;
+}
+
+/** Each site's backup has one file per month, with one row per line. */
+export const MONTH_FILE = /^\d{4}-\d{2}\.jsonl$/;
+
+export async function readBackup(folder: string): Promise<HistoryRow[]> {
+  const files = (await readdir(folder)).filter((name) => MONTH_FILE.test(name));
+  const rows: HistoryRow[] = [];
+  for (const file of files.sort()) {
+    const lines = (await readFile(path.join(folder, file), "utf8")).split("\n");
+    if (lines.pop() !== "") throw new Error(`${file} is cut off`);
+    lines.forEach((line, i) => {
+      const row = JSON.parse(line) as HistoryRow;
+      if (!row.id || !changes.includes(row.change)) {
+        throw new Error(`${file} line ${i + 1} isn't a history row`);
+      }
+      rows.push(row);
+    });
   }
   return rows;
 }
