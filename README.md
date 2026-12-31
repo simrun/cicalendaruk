@@ -136,12 +136,19 @@ Connect each Worker to this repo, so that pushing deploys it. In the dashboard, 
 | Build command     | `npm run build`                             | `npm run build`                        |
 | Deploy command    | `npx wrangler deploy`                       | `npx wrangler deploy --env production` |
 | Preview builds    | On, with the command `npx wrangler preview` | Off                                    |
-| Build watch paths | Everything                                  | Everything                             |
+| Build watch paths | Everything, except as below for previews    | Everything                             |
 | Build cache       | Off                                         | Off                                    |
 | API token         | Choose **Create new token**                 | The same one as staging                |
 
 - **If the deploy commands are swapped,** a check stops the deployment. See [Staging and deployment](docs/spec.md#staging-and-deployment).
 - **The API token belongs to whoever creates it,** not to the account. If they leave, create another and choose it for both Workers.
+- **Staging's previews must ignore `package.json` and `package-lock.json`,** so that [Dependabot's branches don't get previews](docs/spec.md#dependencies-and-updates). We set this with the API, because it has to be for previews only. Cloudflare's [guide to that API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) explains how to get the token and the Worker's tag:
+
+  ```sh
+  curl -X PATCH "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/builds/workers/$WORKER_TAG" \
+    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d '{"previews_base_config": {"path_excludes": ["package.json", "package-lock.json"]}}'
+  ```
 
 Connecting doesn't deploy anything, so push a commit to each branch. If there's nothing to push, make an empty one on another branch with `git commit --allow-empty`, then push that. The first deployment creates the Durable Object, which stores current events, and its tables.
 
@@ -203,3 +210,19 @@ You need a copy of the private backup repo beside this one, or the ID of a histo
 A private repo, `cicalendaruk-backup`, copies the history every week. It needs an API token as a secret, and the account's ID as a variable. [Its instructions](backup-repo/README.md#setting-it-up) say how to set it up, and this repo has a copy of its files.
 
 If you created a new database in step 2, the next backup fails, because the folder belongs to the old one. Rename the old folder, such as to `production-until-2027`, and run the workflow again. **Keep the old folder** until you've checked that the new one has everything.
+
+### 10. GitHub
+
+In this repo's **Settings**, which only its owner can change, because it belongs to a personal account. That's Sim's, `simrun`:
+
+- **Actions > General:** Actions have to be allowed. The workflows ask for the permissions that they need, so the default can be read-only.
+- **Advanced Security:** turn on **Dependabot alerts** and **Dependabot security updates**. Ordinary updates only need `.github/dependabot.yml`.
+- **Branches and Rules:** there are none. If you protect `main`, let GitHub Actions merge without a review, or [dependency updates](docs/spec.md#dependencies-and-updates) will stop.
+
+GitHub only runs the update workflow from the default branch, which has to be `main`.
+
+**When the maintainers change,** update `MAINTAINERS` near the top of `.github/workflows/merge-dependency-updates.yml`. That's who hears about failed updates.
+
+**To check:** under **Actions**, run "Merge dependency updates". It should succeed, even if there's nothing to merge.
+
+As of 29 December 2026, `main` has no protection or rules. We haven't been able to check the other settings, and are waiting for Dependabot's to be turned on. **(unverified)**

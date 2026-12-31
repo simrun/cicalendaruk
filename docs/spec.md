@@ -8,7 +8,12 @@ Labels: **(unverified)** means nobody has tested it yet. **(proposed)** means th
 
 ## Current state
 
-As of 29 December 2026, **cicalendar.uk still runs the old site**: a Next.js app on Cloudflare Pages, deployed from the `old-site` branch. **This spec is the plan for replacing it,** so parts of what it describes don't exist yet.
+As of 29 December 2026, **cicalendar.uk still runs the old site**: a Next.js app on Cloudflare Pages, deployed from the `old-site` branch. The rewrite is on `main`, which deploys it to `cicalendaruk-production`, but that only has a workers.dev address until step 10 of the [launch checklist](#launch-checklist). It covers everything here except:
+
+- **Past events** are only on staging so far. Production gets them in step 8.
+- **Dependency updates** are new, and haven't been through a whole cycle.
+- **Backups** run every week, but only of staging until step 11.
+- Things marked **(unverified)**.
 
 What the rewrite changes for people using the site:
 

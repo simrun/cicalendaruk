@@ -46,7 +46,7 @@ npx playwright test --project=mobile      # only browser tests; build first
 
 Tests run the real Worker locally with fake feeds and a fake clock. They must never contact the real feeds, and make up all their events, because this repo is public.
 
-Add a test for anything that matters, and check that it fails when the code is wrong.
+Updates will eventually deploy by themselves if the tests pass, so add a test for anything that matters, and check that it fails when the code is wrong.
 
 To try the site locally, put some `.ics` files in a folder, serve it, and set the addresses in `.dev.vars`:
 
