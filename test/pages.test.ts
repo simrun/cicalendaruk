@@ -48,6 +48,7 @@ test("unknown addresses aren't found", async () => {
     "/subscribe.ics",
     "/subscribe.ics?london=some",
     "/subscribe.ics?bristol=all&extra=1",
+    "/admin/import",
   ]) {
     assert.equal((await site.fetch(address)).status, 404, address);
   }

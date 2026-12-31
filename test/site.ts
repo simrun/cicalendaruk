@@ -3,8 +3,9 @@ import path from "node:path";
 import { createTestHarness } from "wrangler";
 
 import type { RegionEvents } from "../src/api.ts";
-import type { RegionName } from "../src/config.ts";
+import type { FeedName, RegionName } from "../src/config.ts";
 import type { Env } from "../src/worker/env.ts";
+import type { HistoryRow } from "../src/worker/history.ts";
 import { FakeFeeds } from "./fake-feeds.ts";
 import type { CalendarStore } from "./worker/index.ts";
 
@@ -35,7 +36,7 @@ export class Site {
     workers: [
       {
         configPath: path.join(import.meta.dirname, "worker/wrangler.jsonc"),
-        secrets: FakeFeeds.secrets,
+        secrets: { ...FakeFeeds.secrets, ADMIN_TOKEN: "test-token" },
       },
     ],
   });
@@ -122,7 +123,8 @@ export class Site {
     for (let i = 0; i < 100; i++) {
       await (await this.store()).runAlarm().catch(() => {});
       const [{ left }] = await this.query<{ left: number }>(
-        `SELECT (SELECT count(*) FROM feeds WHERE next_output IS NOT NULL) +
+        `SELECT (SELECT count(*) FROM outbox) +
+          (SELECT count(*) FROM feeds WHERE next_output IS NOT NULL) +
           NOT EXISTS (SELECT 1 FROM meta
             WHERE key = 'progress' AND value ->> '$.finished'
               AND value ->> '$.version' <> 'old')
@@ -131,6 +133,19 @@ export class Site {
       if (!left) return;
     }
     throw new Error("Work didn't finish");
+  }
+
+  async history(feed?: FeedName): Promise<HistoryRow[]> {
+    const { HISTORY } = await this.#server.getWorker<Env>().getEnv();
+    const { results } = await HISTORY!
+      .prepare("SELECT * FROM history WHERE feed = coalesce(?, feed)")
+      .bind(feed ?? null)
+      .all();
+    return results as never;
+  }
+
+  async database(): Promise<D1Database> {
+    return (await this.#server.getWorker<Env>().getEnv()).HISTORY!;
   }
 
   async subscribe(query: string, init?: RequestInit): Promise<Response> {

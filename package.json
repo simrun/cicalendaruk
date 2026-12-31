@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "wrangler dev --test-scheduled",
-    "types": "tsc -p . && tsc -p test",
+    "types": "tsc -p . && tsc -p scripts && tsc -p test",
     "check": "prettier --check . && npm run types",
     "test": "node --test test/*.test.ts"
   },

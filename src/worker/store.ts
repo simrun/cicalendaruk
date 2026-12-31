@@ -14,6 +14,14 @@ import {
 import type { RegionEvents } from "../api.ts";
 import type { Env } from "./env.ts";
 import {
+  appendHistory,
+  createHistory,
+  groupByEvent,
+  readHistory,
+  type Change,
+  type HistoryRow,
+} from "./history.ts";
+import {
   CALENDAR_FOOTER,
   calendarHeader,
   isCompleteCalendar,
@@ -69,6 +77,9 @@ const CHANGES_PER_STEP = 10;
 const EVENTS_PER_STEP = 25;
 const STEPS_PER_RUN = 40;
 
+/** During an import, wait this long for more before rebuilding any outputs. */
+const IMPORT_PAUSE = 5 * SECOND;
+
 /**
  * The most text to store in each row, in UTF-16 code units, like .length. Rows
  * can't exceed 2 MB, and each code unit takes up to 3 bytes as UTF-8. (Code
@@ -79,12 +90,6 @@ const MAX_CHUNK = 600_000;
 const MAX_NEW_TEXT = 1_800_000;
 
 type State = "live" | "past";
-/**
- * - `added` includes events that come back after being removed.
- * - `removed` means that the organiser removed it, so we hide it.
- * - `expired` means that it left the feed after it happened, so we still show it.
- */
-type Change = "added" | "changed" | "removed" | "expired";
 type Format = "json" | "ics";
 
 type FeedRow = {
@@ -160,6 +165,7 @@ export class CalendarStore extends DurableObject<Env> {
   #sql = this.ctx.storage.sql;
   /** Makes jobs that wait for storage run one at a time. */
   #lastJob: Promise<unknown> = Promise.resolve();
+  #historyReady = false;
   /**
    * When we last asked a Worker to fetch each feed. This isn't saved, since it
    * only matters for a few seconds. Losing it might cause an extra fetch.
@@ -272,9 +278,12 @@ export class CalendarStore extends DurableObject<Env> {
         format,
       )
       .toArray();
-    const ready = (["live", "past"] as const).every((state) =>
-      rows.some((row) => row.state === state),
-    );
+    // Importing past events isn't enough. We need a copy of the feed itself.
+    const ready =
+      this.#feed(feed).checked_at !== null &&
+      (["live", "past"] as const).every((state) =>
+        rows.some((row) => row.state === state),
+      );
     if (!ready) return { hash: "0" };
     const bodies = rows.map((row) => row.body).filter(Boolean);
     return {
@@ -601,9 +610,17 @@ export class CalendarStore extends DurableObject<Env> {
         uid,
         ics: ics!,
         changedAt: now,
-        state: "live",
+        state: change === "imported" ? "past" : "live",
       });
     }
+    this.#addToOutbox({
+      id: crypto.randomUUID(),
+      at: new Date(now).toISOString(),
+      feed,
+      uid,
+      change,
+      ics,
+    });
   }
 
   /** The next refresh has to compare every event, as some of ours changed. */
@@ -647,6 +664,19 @@ export class CalendarStore extends DurableObject<Env> {
     );
   }
 
+  #addToOutbox({ id, at, feed, uid, change, ics }: HistoryRow): void {
+    this.#sql.exec(
+      `INSERT INTO outbox (id, at, feed, uid, change, ics)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      id,
+      at,
+      feed,
+      uid,
+      change,
+      ics,
+    );
+  }
+
   /** When an event's last date starts, or Infinity if it can't be read. */
   #lastStart(feed: FeedName, uid: string): number {
     return (
@@ -658,6 +688,121 @@ export class CalendarStore extends DurableObject<Env> {
         )
         .one().last_start ?? Infinity
     );
+  }
+
+  /**
+   * Adds past events that have already left their feed, skipping any we have.
+   * Returns how many it added.
+   */
+  importPast(
+    rows: { feed: FeedName; uid: string; ics: string }[],
+  ): Promise<number> {
+    return this.#oneAtATime(async () => {
+      let added = 0;
+      this.ctx.storage.transactionSync(() => {
+        for (const { feed, uid, ics } of rows) {
+          const { exists } = this.#sql
+            .exec<{ exists: number }>(
+              `SELECT EXISTS (SELECT 1 FROM events
+                WHERE feed = ? AND uid = ?) AS "exists"`,
+              feed,
+              uid,
+            )
+            .one();
+          if (exists) continue;
+          this.#apply(feed, uid, "imported", ics, this.now());
+          this.#outputsChanged(feed);
+          added++;
+        }
+      });
+      await this.#workAfterImport();
+      return added;
+    });
+  }
+
+  /**
+   * Restores events from a history, which can be another site's. Include every
+   * row about each event. If we already have an event, ours is probably newer,
+   * so it stays. Returns how many it restored.
+   *
+   * It also copies the rows to our own history, except for any it has.
+   */
+  restore(rows: HistoryRow[]): Promise<number> {
+    return this.#oneAtATime(async () => {
+      // Organisers might have changed or removed some of them since then.
+      const ours = await this.#ownHistory(
+        groupByEvent(rows).map(([{ feed, uid }]) => ({ feed, uid })),
+      );
+      const known = new Set(ours.map(({ id }) => id));
+      const newRows = rows.filter(({ id }) => !known.has(id));
+
+      let restored = 0;
+      this.ctx.storage.transactionSync(() => {
+        for (const group of groupByEvent([...ours, ...newRows])) {
+          if (this.#restoreEvent(group)) restored++;
+        }
+        for (const row of newRows) this.#addToOutbox(row);
+      });
+      await this.#workAfterImport();
+      return restored;
+    });
+  }
+
+  /** Our own history of the events in these rows, saved or not. */
+  async #ownHistory(
+    events: { feed: string; uid: string }[],
+  ): Promise<HistoryRow[]> {
+    const waiting = events.flatMap(({ feed, uid }) =>
+      this.#sql
+        .exec<HistoryRow>(
+          `SELECT id, at, feed, uid, change, ics FROM outbox
+            WHERE feed = ? AND uid = ? ORDER BY sequence`,
+          feed,
+          uid,
+        )
+        .toArray(),
+    );
+    if (!this.env.HISTORY || !events.length) return waiting;
+    await createHistory(this.env.HISTORY);
+    return [...(await readHistory(this.env.HISTORY, events)), ...waiting];
+  }
+
+  #restoreEvent(rows: HistoryRow[]): boolean {
+    const last = rows.at(-1)!;
+    // Find when it last changed. Two sites can both have recorded the same
+    // text, so use the first. Rows about removing or expiring have no text, and
+    // nor do any that were erased for being personal.
+    let source: HistoryRow | undefined;
+    let isNew = true;
+    for (const row of rows) {
+      if (row.ics && (isNew || row.ics !== source?.ics)) source = row;
+      isNew = !row.ics;
+    }
+    if (last.change === "removed" || !source) return false;
+    const feed = last.feed as FeedName;
+    const changedAt = Date.parse(source.at);
+
+    const [ours] = this.#sql
+      .exec<EventRow>(
+        "SELECT * FROM events WHERE feed = ? AND uid = ?",
+        feed,
+        last.uid,
+      )
+      .toArray();
+    // If it's the same, only the time that it last changed needs restoring.
+    const isSame = ours?.ics === source.ics && changedAt < ours.changed_at;
+    if (ours && !isSame) return false;
+
+    const isPast = last.change === "expired" || last.change === "imported";
+    this.#putEvent({
+      feed,
+      uid: last.uid,
+      ics: source.ics!,
+      changedAt,
+      state: ours?.state ?? (isPast ? "past" : "live"),
+    });
+    this.#outputsChanged(feed);
+    return !ours;
   }
 
   // ---------------------------------------------------------------------------
@@ -752,6 +897,11 @@ export class CalendarStore extends DurableObject<Env> {
       }
     }
     await this.#scheduleAlarm();
+  }
+
+  /** Imports come in many small requests, so only rebuild outputs at the end. */
+  async #workAfterImport(): Promise<void> {
+    await this.#setAlarm(Date.now() + IMPORT_PAUSE);
   }
 
   async #stepSaved(): Promise<void> {
@@ -1003,7 +1153,18 @@ export class CalendarStore extends DurableObject<Env> {
   }
 
   async #scheduleAlarm(): Promise<void> {
-    await this.#setAlarm(this.#nextStep() ? Date.now() : null);
+    const { waiting } = this.#sql
+      .exec<{ waiting: number }>(
+        'SELECT EXISTS (SELECT 1 FROM outbox) AS "waiting"',
+      )
+      .one();
+    // If the history isn't set up, trying again won't help. The next deployment
+    // or timer checks again.
+    if (this.#nextStep() || (waiting && this.env.HISTORY)) {
+      await this.#setAlarm(Date.now());
+    } else {
+      await this.#setAlarm(null);
+    }
   }
 
   override alarm(): Promise<void> {
@@ -1014,7 +1175,34 @@ export class CalendarStore extends DurableObject<Env> {
       this.#alarmIsWaiting = false;
       await this.#setAlarm(Date.now() + MINUTE);
       await this.#work();
+      if (this.#nextStep()) return;
+      if (await this.#saveHistory()) await this.#scheduleAlarm();
+      else await this.#setAlarm(Date.now() + 5 * MINUTE);
     });
+  }
+
+  /** Copies changes to the history. Returns false if it should try again. */
+  async #saveHistory(): Promise<boolean> {
+    const rows = this.#sql
+      .exec<HistoryRow & { sequence: number }>(
+        "SELECT * FROM outbox ORDER BY sequence LIMIT 40",
+      )
+      .toArray();
+    if (!rows.length) return true;
+    if (!this.env.HISTORY) return true;
+    try {
+      if (!this.#historyReady) await createHistory(this.env.HISTORY);
+      this.#historyReady = true;
+      await appendHistory(this.env.HISTORY, rows);
+    } catch (error) {
+      console.error("Couldn't save history", error);
+      return false;
+    }
+    this.#sql.exec(
+      "DELETE FROM outbox WHERE sequence <= ?",
+      rows.at(-1)!.sequence,
+    );
+    return true;
   }
 
   // ---------------------------------------------------------------------------

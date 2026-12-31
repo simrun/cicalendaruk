@@ -56,6 +56,12 @@ test("organisers can change one date of a series", async () => {
   assert.ok(!after.includes("2026-12-16T19:00:00 Weekly class"));
   assert.ok(after.includes("2026-12-17T20:00:00 Weekly class (new time)"));
   assert.equal(after.length, before.length);
+
+  await site.finishWork();
+  assert.deepEqual(
+    (await site.history()).map(({ change }) => change),
+    ["added", "changed"],
+  );
 });
 
 test("pages only get the events again if they changed", async () => {

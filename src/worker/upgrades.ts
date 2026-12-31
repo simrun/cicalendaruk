@@ -23,7 +23,7 @@ export const upgrades: string[] = [
     time_zones TEXT NOT NULL DEFAULT '{}'
   );
   -- "past" events have left their feed for being old, but we still show
-  -- them. Events that the organiser removed are deleted.
+  -- them. Events that the organiser removed are only in the history.
   CREATE TABLE events (
     feed TEXT NOT NULL,
     uid TEXT NOT NULL,
@@ -48,6 +48,17 @@ export const upgrades: string[] = [
     body TEXT NOT NULL,
     hash TEXT NOT NULL,
     PRIMARY KEY (region, feed, format, state, chunk)
+  );
+  -- Changes that aren't in the permanent history yet. AUTOINCREMENT would write
+  -- another row each time.
+  CREATE TABLE outbox (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    feed TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    change TEXT NOT NULL,
+    ics TEXT
   );
   -- Locations that a feed's website is refusing.
   CREATE TABLE failures (

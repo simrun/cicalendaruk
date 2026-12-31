@@ -1,5 +1,5 @@
-// The real Worker, with controls that let tests change the time or stop it
-// partway.
+// The real Worker, with controls that let tests change the time, stop it
+// partway, and break its history.
 import { regionConfig } from "../../src/config.ts";
 import type { Env } from "../../src/worker/env.ts";
 import worker from "../../src/worker/index.ts";
@@ -10,7 +10,13 @@ regionConfig.southwest.feeds[0].filter = (event) =>
   !event.title.includes("[not in southwest]") &&
   !(event.recurring && event.days > 1 && event.title.includes("[no long]"));
 
-type Setting = "clock" | "steps per run" | "step delay" | "times stopped";
+type Setting =
+  | "clock"
+  | "steps per run"
+  | "step delay"
+  | "times stopped"
+  | "history down"
+  | "no history";
 
 export class CalendarStore extends RealStore {
   /** Since it last started, counted like Cloudflare's limits. */
@@ -43,7 +49,22 @@ export class CalendarStore extends RealStore {
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS test_settings (key TEXT PRIMARY KEY, value);
     `);
-    super(ctx, env);
+    const { HISTORY } = env;
+    const isSet = (key: Setting) =>
+      ctx.storage.sql
+        .exec("SELECT 1 FROM test_settings WHERE key = ? AND value", key)
+        .toArray().length > 0;
+    const history = {
+      prepare: (sql: string) => HISTORY!.prepare(sql),
+      batch: (statements: D1PreparedStatement[]) => {
+        if (this.setting("history down")) throw new Error("D1 is down");
+        return HISTORY!.batch(statements);
+      },
+    } as D1Database;
+    super(ctx, {
+      ...env,
+      HISTORY: isSet("no history") ? undefined : history,
+    });
     this.#rowsWritten = () => rows;
     this.#rowsRead = () => cursors.reduce((sum, c) => sum + c.rowsRead, 0);
   }

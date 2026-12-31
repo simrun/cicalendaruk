@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { batchHistory } from "../scripts/batch-history.ts";
 import { upgrades } from "../src/worker/upgrades.ts";
 import { bookwhenEvent, event, weeklySeries } from "./fake-feeds.ts";
 import { jam, many, refreshAll, useSite } from "./helpers.ts";
@@ -74,6 +75,7 @@ test("work that's stopped partway is finished later", async () => {
     stops: number;
     shown: string[];
     subscription: string;
+    history: string[];
   }
   const run = async (steps: number): Promise<Result> => {
     await site.reset();
@@ -109,6 +111,9 @@ test("work that's stopped partway is finished later", async () => {
       subscription: (
         await (await site.subscribe("bristol=all")).text()
       ).replace(/DTSTAMP.*/g, ""),
+      history: (await site.history())
+        .map(({ change, uid }) => `${change} ${uid}`)
+        .sort(),
     };
   };
 
@@ -249,11 +254,9 @@ test("unfinished copies of Bookwhen events are stored but not shown", async () =
   assert.equal((await site.shown("brighton")).length, 2);
   assert.equal((await site.shown("bristol", "LHR")).length, 1);
 
-  const [{ stored }] = await site.query<{ stored: number }>(
-    `SELECT count(*) AS stored FROM events
-      WHERE feed = 'brighton-movingstillness'`,
-  );
-  assert.equal(stored, 4);
+  await site.finishWork();
+  const history = await site.history("brighton-movingstillness");
+  assert.equal(history.length, 4);
 
   // It appears once the organiser renames it.
   events[0].lines[events[0].lines.length - 1] = "SUMMARY:New class";
@@ -416,6 +419,34 @@ test("adding events writes few rows", async () => {
   site.feeds.events.set("bristol-manual", many(COUNT));
   const load = await countRows(() => site.events("bristol", "LHR"));
   checkRows("First load, for each event", load / COUNT, 5);
+
+  const send = (path: string, body: unknown) =>
+    site.fetch(path, {
+      method: "POST",
+      headers: { Authorization: "Bearer test-token" },
+      body: JSON.stringify(body),
+    });
+  const events = Array.from({ length: COUNT }, (_, i) => ({
+    feed: "ricknodine",
+    uid: `bwnp-x-ev-s${i}-20240601190000`,
+    ics: `BEGIN:VEVENT\r\nUID:bwnp-x-ev-s${i}-20240601190000\r\nDTSTART:20240601T180000Z\r\nSUMMARY:Past ${i}\r\nEND:VEVENT\r\n`,
+  }));
+  const imported = await countRows(async () => {
+    for (let i = 0; i < COUNT; i += 10) {
+      await send("/admin/import", events.slice(i, i + 10));
+    }
+  });
+  checkRows("Import, for each event", imported / COUNT, 5);
+
+  const history = await site.history("bristol-manual");
+  assert.equal(history.length, COUNT);
+  await site.reset();
+  const restored = await countRows(async () => {
+    for (const batch of batchHistory(history)) {
+      await send("/admin/restore", batch);
+    }
+  });
+  checkRows("Restore, for each event", restored / COUNT, 5);
 });
 
 /** As if the old code had called everything "Old". */
@@ -601,6 +632,11 @@ async function stopPartway(): Promise<void> {
   await site.stopAfter(0);
 }
 
+const historyOf = async () =>
+  (await site.history("bristol-manual"))
+    .map(({ change, uid }) => `${change} ${uid}`)
+    .sort();
+
 test("the alarm finishes a large change without another fetch", async () => {
   site.feeds.events.set("bristol-manual", [jam]);
   await site.events("bristol", "LHR");
@@ -619,10 +655,9 @@ test("the alarm finishes a large change without another fetch", async () => {
   const { feeds } = await site.events("bristol");
   assert.equal(feeds[0].events!.length, 55);
   assert.equal(feeds[0].checked, fetchedAt);
-  const times = await site.query<{ changed_at: number }>(
-    "SELECT DISTINCT changed_at FROM events WHERE feed = 'bristol-manual'",
-  );
-  assert.deepEqual(times, [{ changed_at: Date.parse(fetchedAt) }]);
+  const history = await site.history("bristol-manual");
+  assert.equal(history.length, 1 + 55 + 1);
+  assert.ok(history.slice(1).every(({ at }) => at === fetchedAt));
   const [{ saving, new_text }] = await site.query<Record<string, unknown>>(
     "SELECT saving, new_text FROM feeds WHERE name = 'bristol-manual'",
   );
@@ -640,6 +675,7 @@ test("a large change finishes even if it's always stopped", async () => {
   assert.equal((await site.shown("bristol")).length, 75);
   await site.stopAfter(0);
   await site.finishWork();
+  assert.equal((await historyOf()).length, 75);
 });
 
 test("a newer copy replaces one that's half saved", async () => {
@@ -660,6 +696,12 @@ test("a newer copy replaces one that's half saved", async () => {
   const { feeds } = await site.events("bristol");
   assert.equal(feeds[0].events!.length, 40);
   assert.equal(feeds[0].checked, new Date(site.now).toISOString());
+  const history = await historyOf();
+  assert.equal(new Set(history).size, history.length);
+  // Some that were saved from the older copy have to be removed again.
+  const removed = history.filter((row) => row.startsWith("removed")).length;
+  assert.ok(removed > 0);
+  assert.equal(history.length, 40 + removed * 2);
 });
 
 /** Makes saving an event fail, as a bug might. */
@@ -706,6 +748,8 @@ for (const [size, events] of [
     await site.events("bristol", "LHR");
     await site.finishWork();
     assert.equal((await site.shown("bristol")).length, events.length);
+    const history = await historyOf();
+    assert.equal(history.length, events.length);
   });
 }
 

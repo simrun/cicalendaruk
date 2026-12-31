@@ -9,4 +9,11 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CalendarStore"] }],
   "version_metadata": { "binding": "VERSION" },
+  "d1_databases": [
+    {
+      "binding": "HISTORY",
+      "database_name": "test",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
 }

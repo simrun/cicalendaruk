@@ -28,6 +28,21 @@ test("Bookwhen events that expire are still shown, but not removed ones", async 
   assert.ok((await site.shown("brighton")).includes(expected[0]));
   site.feeds.events.set("brighton-movingstillness", [expiring, stays]);
   assert.deepEqual(await site.shown("brighton", "LHR"), expected);
+
+  await site.finishWork();
+  assert.deepEqual(
+    (await site.history("brighton-movingstillness"))
+      .map(({ change, uid }) => `${change} ${uid.split("-")[3]}`)
+      .sort(),
+    [
+      "added s1",
+      "added s1",
+      "added s2",
+      "added s3",
+      "expired s1",
+      "removed s2",
+    ],
+  );
 });
 
 test("whether a Bookwhen event expired depends on when it started", async () => {

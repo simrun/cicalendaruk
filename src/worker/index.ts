@@ -11,6 +11,7 @@ import {
   type RegionName,
 } from "../config.ts";
 import type { Env } from "./env.ts";
+import { changes, type HistoryRow } from "./history.ts";
 import { FETCH_TIMEOUT, type CalendarStore } from "./store.ts";
 
 export { CalendarStore } from "./store.ts";
@@ -35,6 +36,7 @@ export default {
   async fetch(request, env, ctx) {
     const { pathname, searchParams } = new URL(request.url);
 
+    if (pathname.startsWith("/admin/")) return admin(request, pathname, env);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405 });
     }
@@ -234,4 +236,64 @@ async function refreshFeed(
     return false;
   }
   return getStore(env).save(feed, response.body, location, startedAt);
+}
+
+/**
+ * For maintainers. See scripts/import-past-events.ts and restore-history.ts.
+ * Without the right token, it looks as if nothing is here.
+ */
+async function admin(
+  request: Request,
+  pathname: string,
+  env: Env,
+): Promise<Response> {
+  const expected = env.ADMIN_TOKEN && `Bearer ${env.ADMIN_TOKEN}`;
+  const actual = request.headers.get("Authorization") ?? "";
+  if (request.method !== "POST" || !expected || !sameText(actual, expected)) {
+    return notFound();
+  }
+  const paths = ["/admin/import", "/admin/restore"];
+  if (!paths.includes(pathname)) return notFound();
+  const rows: unknown = await request.json();
+  if (Array.isArray(rows)) {
+    if (pathname === "/admin/import" && rows.every(isPastEvent)) {
+      return Response.json({ added: await getStore(env).importPast(rows) });
+    }
+    if (pathname === "/admin/restore" && rows.every(isHistoryRow)) {
+      return Response.json({ restored: await getStore(env).restore(rows) });
+    }
+  }
+  return new Response("Invalid events", { status: 400 });
+}
+
+type Fields = Record<string, unknown>;
+
+function isEvent(
+  row: unknown,
+): row is Fields & { feed: FeedName; uid: string } {
+  const { feed, uid } = (row ?? {}) as Fields;
+  return feedNames.includes(feed as FeedName) && typeof uid === "string";
+}
+
+function isPastEvent(
+  row: unknown,
+): row is { feed: FeedName; uid: string; ics: string } {
+  return isEvent(row) && typeof row.ics === "string";
+}
+
+function isHistoryRow(row: unknown): row is HistoryRow {
+  return (
+    isEvent(row) &&
+    typeof row.id === "string" &&
+    !Number.isNaN(Date.parse(String(row.at))) &&
+    (changes as readonly unknown[]).includes(row.change) &&
+    (row.ics === null || typeof row.ics === "string")
+  );
+}
+
+/** Takes the same time wherever the difference is, so it can't be guessed. */
+function sameText(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const [x, y] = [encoder.encode(a), encoder.encode(b)];
+  return x.length === y.length && crypto.subtle.timingSafeEqual(x, y);
 }
