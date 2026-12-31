@@ -1,0 +1,86 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // These are staging's settings, so leaving out `--env production` can't affect
+  // production. Production's are under "env" below, and only it may ever have a
+  // route on cicalendar.uk.
+  "name": "cicalendaruk-staging",
+  "main": "src/worker/index.ts",
+  // Runs before each deployment, and stops it if it's going to the wrong Worker.
+  "build": { "command": "node scripts/check-deployment.ts staging" },
+  "compatibility_date": "2026-12-15",
+  "workers_dev": true,
+  "preview_urls": true,
+  "assets": {
+    "directory": "dist",
+    "not_found_handling": "404-page",
+    // Everything else is a static file, which is free and always available.
+    "run_worker_first": ["/subscribe.ics", "/feeds/*", "/events/*", "/admin/*"],
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CalendarStore"] }],
+  "d1_databases": [
+    {
+      "binding": "HISTORY",
+      "database_name": "cicalendaruk-history-staging",
+      "database_id": "7a77ebe7-a48a-4956-aad1-b8eeaf2e6ad6",
+    },
+  ],
+  // Recipients are in the ALERTS_TO secret, as this repo is public.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["noreply@alerts.cicalendar.uk"],
+    },
+  ],
+  "vars": { "SITE": "staging", "ALERTS_FROM": "noreply@alerts.cicalendar.uk" },
+  "version_metadata": { "binding": "VERSION" },
+  // Other branches get a preview, which needs its own copy of these settings.
+  // Its Durable Object is separate from staging's, and timers don't run.
+  "previews": {
+    "vars": { "SITE": "preview" },
+    "durable_objects": {
+      "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
+    },
+    "version_metadata": { "binding": "VERSION" },
+    "observability": { "enabled": true },
+  },
+  // Not often, as production already fetches the organisers' calendars.
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "observability": { "enabled": true },
+  // Deployed with `--env production`. Wrangler doesn't share bindings or vars
+  // between environments, so they're repeated here. Anything else is shared.
+  "env": {
+    "production": {
+      "name": "cicalendaruk-production",
+      "build": { "command": "node scripts/check-deployment.ts production" },
+      // For checking it before it has cicalendar.uk. Turn this off afterwards.
+      "workers_dev": true,
+      "triggers": { "crons": ["*/5 * * * *"] },
+      // Other branches' previews belong to staging.
+      "preview_urls": false,
+      "durable_objects": {
+        "bindings": [{ "name": "STORE", "class_name": "CalendarStore" }],
+      },
+      "d1_databases": [
+        {
+          "binding": "HISTORY",
+          "database_name": "cicalendaruk-history-production",
+          "database_id": "64cbbaa1-afe3-44a6-86e8-2d3807e0b9fa",
+        },
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": ["noreply@alerts.cicalendar.uk"],
+        },
+      ],
+      "vars": {
+        "SITE": "production",
+        "ALERTS_FROM": "noreply@alerts.cicalendar.uk",
+      },
+      "version_metadata": { "binding": "VERSION" },
+    },
+  },
+}

@@ -1,0 +1,125 @@
+# Tests and merges Dependabot's updates, which deploys them. See docs/spec.md.
+name: Merge dependency updates
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+env:
+  # Who GitHub tells when an update fails its tests. CHANGE THIS WHEN THE
+  # MAINTAINERS CHANGE. For several people, use "@one @two".
+  MAINTAINERS: "@johnmellor"
+permissions: {}
+concurrency: merge-dependency-updates
+jobs:
+  choose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      number: ${{ steps.choose.outputs.number }}
+      head: ${{ steps.choose.outputs.head }}
+      base: ${{ steps.choose.outputs.base }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - id: choose
+        run: node scripts/choose-update.ts >> "$GITHUB_OUTPUT"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # This runs the new packages, so it isn't allowed to change anything.
+  test:
+    needs: choose
+    if: needs.choose.outputs.number
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      # Not anything else, such as failing to download the browser. That's
+      # probably temporary, so it's tried again tomorrow.
+      failed: ${{ steps.install.outcome == 'failure' || steps.types.outcome == 'failure' || steps.tests.outcome == 'failure' }}
+    steps:
+      # What main would become. The update's own tests might have used an older
+      # main, and merging deploys straight away.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.choose.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge the update, without pushing it
+        run: |
+          git -c user.name=test -c user.email=test@example.com \
+            merge --no-edit "$HEAD"
+        env:
+          HEAD: ${{ needs.choose.outputs.head }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      # Several times, in case npm is briefly down. Some can never be installed.
+      - id: install
+        run: |
+          for wait in 60 60 0; do
+            if npm ci; then exit; fi
+            sleep "$wait"
+          done
+          exit 1
+      - run: npx playwright install --with-deps chromium
+      # Not formatting, as a new Prettier can want different formatting.
+      - id: types
+        run: npm run types
+      - id: tests
+        run: npm test
+
+  merge:
+    needs: [choose, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge, unless something changed during the tests
+        run: |
+          test "$(gh api "repos/$REPO/commits/main" --jq .sha)" = "$BASE"
+          gh api --method PUT "repos/$REPO/pulls/$NUMBER/merge" \
+            --field sha="$HEAD" --field merge_method=squash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ needs.choose.outputs.number }}
+          HEAD: ${{ needs.choose.outputs.head }}
+          BASE: ${{ needs.choose.outputs.base }}
+
+  report:
+    needs: [choose, test]
+    if: failure() && needs.test.outputs.failed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      statuses: write
+    steps:
+      # Mentioning people emails them. The status stops this from trying again
+      # every day, until the update changes or two weeks pass.
+      - name: Tell the maintainers
+        run: |
+          gh api "repos/$REPO/statuses/$HEAD" --silent \
+            --field state=failure --field context=merge-dependency-updates \
+            --field description="Couldn't be installed, or failed its tests" --field target_url="$RUN"
+          gh api "repos/$REPO/issues/$NUMBER/comments" --silent \
+            --field body="$PEOPLE This update [couldn't be installed, or failed its tests]($RUN), so it hasn't been merged. Please fix or close it within 90 days, or Dependabot stops making updates, including security ones."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ needs.choose.outputs.number }}
+          HEAD: ${{ needs.choose.outputs.head }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PEOPLE: ${{ env.MAINTAINERS }}
